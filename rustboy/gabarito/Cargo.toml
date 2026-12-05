@@ -1,0 +1,17 @@
+[package]
+name = "gabarito"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+minifb = "0.27"   # janela + framebuffer + teclado
+
+# Sem isto, o emulador roda a 5 fps em modo debug.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+# Este projeto é só referência: o emulador do livro, pronto e testado.
+# O SEU código vai em ../src/.
