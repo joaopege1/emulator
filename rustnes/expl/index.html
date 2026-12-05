@@ -1,0 +1,500 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>Como o rustnes funciona</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,600..900&family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Silkscreen&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+
+<header class="topo">
+  <div class="topo-in">
+    <div class="topo-txt">
+      <h1>Como o rustnes vai funcionar</h1>
+      <a class="link-rust" href="rust.html">Ver também: a linguagem Rust, de forma visual</a>
+      <p class="lead">O NES (Famicom, no Japão) é uma placa com dois processadores, dois barramentos e um cartucho que traz metade do computador. O emulador é essa placa escrita em Rust: cada chip vira um módulo, cada trilha vira uma chamada de função.</p>
+    </div>
+    <dl class="numeros">
+      <div><dt>CPU</dt><dd>1,79 MHz</dd></div>
+      <div><dt>PPU</dt><dd>5,37 MHz</dd></div>
+      <div><dt>RAM</dt><dd>2 KB</dd></div>
+      <div><dt>Tela</dt><dd>256×240</dd></div>
+      <div><dt>Quadros</dt><dd>60,1/s</dd></div>
+    </dl>
+  </div>
+</header>
+
+<section class="placa-band" id="placa-sec">
+  <figure class="placa-fig">
+    <div class="scroll placa-scroll"><svg id="placa" viewBox="0 0 1100 520" role="img" aria-label="Placa do NES: CPU, RAM, PPU, VRAM e cartucho ligados por dois barramentos, com sinais animados passando pelas trilhas"></svg></div>
+    <figcaption class="placa-rodape">
+      <div class="placa-legenda"><span class="placa-n" id="placa-passo">1/10</span><span id="placa-legenda">…</span></div>
+      <div class="botoes"><button id="placa-pausa">Pausar</button><button id="placa-prox">Próximo sinal</button></div>
+    </figcaption>
+  </figure>
+  <aside class="placa-info" id="placa-info" aria-live="polite"></aside>
+</section>
+
+<nav class="indice" aria-label="Seções"><div class="indice-in">
+  <a href="#ritmo">Relógio</a><a href="#cpu">CPU</a><a href="#memoria">Memória</a><a href="#tiles">Tiles</a><a href="#tela">Tela</a><a href="#sprites">Sprites</a><a href="#feixe">Feixe</a><a href="#rolagem">Rolagem</a><a href="#cartucho">Cartucho</a><a href="#som">Som</a><a href="#controle">Controle</a><a href="#rust">Em Rust</a>
+</div></nav>
+
+<main>
+
+<!-- ============ RELÓGIO ============ -->
+<section class="sec" id="ritmo">
+  <div class="sec-txt">
+    <h2>Um relógio, três pontos por ciclo</h2>
+    <p>Tudo no NES anda no compasso de um cristal de 21,477 MHz. A CPU dá um ciclo a cada 12 batidas, a PPU desenha um ponto a cada 4. Resultado: <strong>três pontos de imagem para cada ciclo de CPU</strong>, sempre.</p>
+    <p>No emulador não há threads nem chips rodando em paralelo. O laço principal executa uma instrução, vê quantos ciclos ela gastou e avança a PPU três vezes isso. Jogos contam com esse sincronismo para mudar cor ou rolagem no meio da tela; errar a proporção quebra a imagem.</p>
+<pre><code class="rs">loop {
+    let ciclos = cpu.step(&amp;mut bus); // 2 a 7 ciclos
+    bus.ppu.tick(ciclos * 3);        // 3 pontos/ciclo
+    bus.apu.tick(ciclos);
+    if bus.ppu.nmi() { cpu.nmi(&amp;mut bus); }
+    if bus.ppu.quadro_pronto() {
+        janela.mostrar(bus.ppu.tela()); // 60/s
+    }
+}</code></pre>
+  </div>
+  <div class="sec-fig">
+    <figure class="painel">
+      <div class="fig fig-relogio" id="relogio-fig"><canvas id="relogio"></canvas></div>
+      <figcaption class="cap-linha"><span>Cada instrução ocupa de 2 a 7 ciclos; cada ciclo vira 3 pontos, e cada ponto é um pixel da linha que está sendo desenhada.</span><button id="relogio-pausa">Pausar</button></figcaption>
+    </figure>
+    <dl class="contas">
+      <div><dt>pontos por linha</dt><dd>341</dd></div>
+      <div><dt>linhas por quadro</dt><dd>262</dd></div>
+      <div><dt>pontos por quadro</dt><dd>89 342</dd></div>
+      <div><dt>ciclos de CPU por quadro</dt><dd>≈ 29 781</dd></div>
+    </dl>
+  </div>
+</section>
+
+<!-- ============ CPU ============ -->
+<section class="sec larga" id="cpu">
+  <div class="sec-txt">
+    <h2>A CPU: um 6502 de 8 bits</h2>
+    <div class="txt-cols">
+      <p>O 2A03 tem um núcleo 6502, o mesmo do Apple II e do Commodore 64, sem o modo decimal. São três registradores de dados (A, X e Y), um ponteiro de pilha de 8 bits, o PC de 16 bits e as flags em P.</p>
+      <p>O trabalho é sempre o mesmo laço: <strong>buscar</strong> o byte apontado pelo PC, <strong>decodificar</strong> numa tabela de 256 opcodes (151 oficiais, 13 modos de endereçamento) e <strong>executar</strong>. O programa abaixo soma 5+4+3+2+1. Avance fase por fase e acompanhe as flags.</p>
+    </div>
+  </div>
+  <div class="sec-fig">
+    <div class="painel cpu-painel">
+      <div class="cpu-esq scroll">
+        <table class="lista">
+          <thead><tr><th>end.</th><th>bytes</th><th>instrução</th><th>o que faz</th></tr></thead>
+          <tbody id="cpu-lista"></tbody>
+        </table>
+      </div>
+      <div class="cpu-dir">
+        <div class="fases" id="cpu-fases"><span class="fase" data-f="0">Buscar</span><span class="fase" data-f="1">Decodificar</span><span class="fase" data-f="2">Executar</span></div>
+        <p class="detalhe" id="cpu-detalhe"></p>
+        <div class="regs" id="cpu-regs"></div>
+        <div class="flags" id="cpu-flags"></div>
+        <div class="cpu-rodape">
+          <span>ciclos <b id="cpu-ciclos">0</b></span>
+          <span>pontos de PPU <b id="cpu-pontos">0</b></span>
+          <span>$0000 = <b id="cpu-m00">$00</b></span>
+          <span>$0200 = <b id="cpu-m200">$00</b></span>
+        </div>
+        <div class="botoes">
+          <button id="cpu-passo" class="pri">Próxima fase</button>
+          <button id="cpu-instr">Instrução inteira</button>
+          <button id="cpu-rodar">Rodar</button>
+          <button id="cpu-reset">Reiniciar</button>
+        </div>
+      </div>
+    </div>
+    <p class="nota"><strong>Como saber que a CPU está certa:</strong> a ROM de teste <code>nestest.nes</code> vem com um log de referência, uma linha por instrução, com PC, registradores e ciclos. O rustnes vai imprimir o mesmo formato e comparar linha por linha. A primeira divergência aponta o opcode com defeito.</p>
+  </div>
+</section>
+
+<!-- ============ MEMÓRIA ============ -->
+<section class="sec larga" id="memoria">
+  <div class="sec-txt">
+    <h2>Quem responde a cada endereço</h2>
+    <div class="txt-cols">
+      <p>A CPU enxerga 64 KB de endereços, mas quase nada disso é memória. O barramento é um grande <code>match</code>: conforme o endereço, quem responde é a RAM, a PPU, a APU, o controle ou o cartucho. Vários trechos aparecem repetidos (espelhos) porque o hardware ignora alguns bits do endereço.</p>
+      <p>A PPU tem um barramento próprio, de 16 KB, por onde busca tiles, nametables e paletas. A CPU nunca acessa esse espaço diretamente: ela pede à PPU pelos registradores $2006 e $2007.</p>
+    </div>
+  </div>
+  <div class="sec-fig">
+    <div class="painel mem-painel">
+      <div class="mem-topo">
+        <div class="seg" role="group" aria-label="Barramento"><button id="mem-cpu" aria-pressed="true">Barramento da CPU</button><button id="mem-ppu" aria-pressed="false">Barramento da PPU</button></div>
+        <label class="mem-hex">endereço <span>$</span><input id="mem-hex" value="1A2B" maxlength="4" spellcheck="false" autocomplete="off"></label>
+      </div>
+      <input type="range" id="mem-addr" min="0" max="65535" value="6699" aria-label="Endereço">
+      <div class="atalhos" id="mem-atalhos"></div>
+      <div class="mem-corpo">
+        <ol class="mem-lista" id="mem-lista"></ol>
+        <div class="mem-dir">
+          <div class="mem-det" id="mem-det" aria-live="polite"></div>
+          <pre class="mem-code" id="mem-code"></pre>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ TILES ============ -->
+<section class="sec" id="tiles">
+  <div class="sec-txt">
+    <h2>A imagem é feita de tiles de 8×8</h2>
+    <p>A PPU não tem uma tela onde o jogo pinta pixels. Ela monta a imagem com pedaços de 8×8, os tiles, guardados no CHR do cartucho. Cada pixel tem só 2 bits: um valor de 0 a 3, que vira cor pela paleta. O 0 é transparente e mostra a cor de fundo.</p>
+    <p>Os 16 bytes de um tile são dois planos: os 8 primeiros guardam o bit baixo de cada linha, os 8 seguintes, o bit alto. Pinte o tile e veja os bytes mudarem.</p>
+<pre><code class="rs">fn pixel(chr: &amp;[u8], tile: usize, x: usize, y: usize) -&gt; u8 {
+    let lo = chr[tile * 16 + y];      // plano 0
+    let hi = chr[tile * 16 + y + 8];  // plano 1
+    let bit = 7 - x;                  // bit 7 = pixel da esquerda
+    ((hi &gt;&gt; bit) &amp; 1) &lt;&lt; 1 | ((lo &gt;&gt; bit) &amp; 1)
+}</code></pre>
+  </div>
+  <div class="sec-fig">
+    <div class="painel tile-painel">
+      <div class="tile-esq">
+        <div class="tile-grade" id="tile-grade" aria-label="Editor de tile 8 por 8"></div>
+        <div class="tile-ctrl">
+          <div class="rot">Pincel</div>
+          <div class="pinceis" id="tile-pinceis"></div>
+          <div class="rot">Paleta</div>
+          <div class="tile-paletas" id="tile-paletas"></div>
+          <div class="rot">Começar de</div>
+          <div class="atalhos" id="tile-presets"></div>
+        </div>
+      </div>
+      <div class="tile-dir">
+        <div class="tile-bytes" id="tile-bytes"></div>
+        <p class="tile-explica" id="tile-explica"></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ TELA ============ -->
+<section class="sec larga" id="tela">
+  <div class="sec-txt">
+    <h2>Nametable, atributos e paleta</h2>
+    <div class="txt-cols">
+      <p>A tela é uma grade de 32×30 tiles. A nametable, 1 KB na VRAM, guarda 960 bytes (um número de tile por posição) e mais 64 bytes de atributos, que escolhem uma de 4 paletas para cada bloco de 16×16 pixels. É por isso que as cores dos jogos de NES mudam em degraus de 16 pixels.</p>
+      <p>Passe o mouse (ou toque) na cena para ver de onde vem cada pedaço. Ela cobre 960 posições usando só <b id="tela-ntiles">…</b> tiles diferentes: céu, chão e caixas se repetem, e repetir é o que economiza ROM.</p>
+    </div>
+  </div>
+  <div class="sec-fig">
+    <div class="painel tela-painel">
+      <div class="tela-esq">
+        <div class="tela-tv"><canvas id="tela-canvas" class="px" width="256" height="240"></canvas><svg id="tela-svg" viewBox="0 0 256 240" preserveAspectRatio="none" aria-hidden="true"></svg></div>
+        <div class="tela-ctrl">
+          <div class="seg" role="group" aria-label="Modo de cor">
+            <button data-modo="cor" aria-pressed="true">Cores</button><button data-modo="indice" aria-pressed="false">Valores 0–3</button><button data-modo="paleta" aria-pressed="false">Paleta por bloco</button>
+          </div>
+          <label class="chk"><input type="checkbox" id="tela-grade"> grade de tiles</label>
+          <label class="chk"><input type="checkbox" id="tela-blocos" checked> blocos de atributo</label>
+        </div>
+      </div>
+      <div class="tela-dir">
+        <div class="tela-info" id="tela-info"></div>
+        <div class="tela-zoom-linha">
+          <canvas id="tela-zoom" class="px" width="8" height="8"></canvas>
+          <div class="tela-attr" id="tela-attr"></div>
+        </div>
+        <div class="rot">Pattern table de fundo ($0000), tiles desta cena</div>
+        <canvas id="tela-chr" class="px chr" width="128" height="48"></canvas>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ SPRITES ============ -->
+<section class="sec" id="sprites">
+  <div class="sec-txt">
+    <h2>Sprites: 64 objetos soltos</h2>
+    <p>O que se move livremente é sprite. A OAM, 256 bytes dentro da PPU, guarda 64 deles com 4 bytes cada: Y, tile, atributos (paleta, espelhar, prioridade) e X. O caranguejo é um meta-sprite: 4 sprites de 8×8 andando juntos. Repare no byte de atributos mudando quando ele vira.</p>
+    <p>O hardware só desenha 8 sprites por linha. Ligue a fila de moedas: são 10 na mesma altura. Com o limite, as duas últimas somem; os jogos contornam isso trocando a ordem a cada quadro, e daí vem o famoso pisca-pisca.</p>
+    <p>O sprite 0 é especial: quando um pixel dele encosta num pixel não transparente do fundo, a PPU liga a flag <em>sprite 0 hit</em>. Jogos usam isso para descobrir em que linha a imagem está.</p>
+  </div>
+  <div class="sec-fig">
+    <div class="painel">
+      <div class="tela-tv"><canvas id="spr-canvas" class="px" width="256" height="240"></canvas></div>
+      <div class="spr-ctrl">
+        <label class="chk"><input type="checkbox" id="spr-moedas" checked> fila de 10 moedas</label>
+        <div class="seg" role="group" aria-label="Limite de sprites">
+          <button data-spr="livre" aria-pressed="false">Sem limite</button><button data-spr="limite" aria-pressed="true">8 por linha</button><button data-spr="rodizio" aria-pressed="false">8 + rodízio</button>
+        </div>
+      </div>
+      <div class="spr-status"><span class="luz" id="spr-hit">sprite 0 hit</span><span id="spr-perdidos">—</span></div>
+      <div class="scroll"><table class="oam"><thead><tr><th>nº</th><th>Y</th><th>tile</th><th>atrib.</th><th>X</th><th>o quê</th></tr></thead><tbody id="spr-oam"></tbody></table></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ FEIXE ============ -->
+<section class="sec" id="feixe">
+  <div class="sec-txt">
+    <h2>Uma linha por vez, 262 linhas por quadro</h2>
+    <p>A PPU gera a imagem na ordem em que a TV de tubo pinta: da esquerda para a direita, de cima para baixo. São 341 pontos por linha e 262 linhas: 240 visíveis, uma de folga, 20 de vblank e uma de preparação.</p>
+    <p>O vblank é o único momento seguro para a CPU mexer na VRAM. Na linha 241 a PPU dispara o NMI, a CPU larga o que estava fazendo e atualiza sprites e fundo. São cerca de 2 273 ciclos, e só a cópia dos sprites pela DMA ($4014) consome 513 deles.</p>
+    <p>Em velocidade lenta dá para ver o “rasgo”: acima do feixe já está o quadro novo, abaixo ainda está o antigo.</p>
+  </div>
+  <div class="sec-fig">
+    <div class="painel">
+      <div class="tela-tv"><canvas id="feixe-canvas" class="px" width="256" height="240"></canvas><span class="badge-nmi" id="feixe-nmi">NMI</span></div>
+      <div class="feixe-barra" id="feixe-barra" aria-hidden="true">
+        <span class="fb vis" style="flex:240">visíveis 0–239</span><span class="fb pos" style="flex:1"></span><span class="fb vbl" style="flex:20">vblank</span><span class="fb pre" style="flex:1"></span>
+        <i class="fb-marca" id="feixe-marca"></i>
+      </div>
+      <div class="feixe-num">
+        <span>linha <b id="feixe-linha">0</b></span><span>ponto <b id="feixe-ponto">0</b></span><span>ciclo da CPU no quadro <b id="feixe-ciclos">0</b></span><span id="feixe-fase" class="fase-txt">desenhando</span>
+      </div>
+      <div class="seg" role="group" aria-label="Velocidade" id="feixe-vel">
+        <button data-v="0" aria-pressed="false">Parado</button><button data-v="40" aria-pressed="true">Lento</button><button data-v="400" aria-pressed="false">Médio</button><button data-v="15720" aria-pressed="false">Real</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ ROLAGEM ============ -->
+<section class="sec larga" id="rolagem">
+  <div class="sec-txt">
+    <h2>Rolagem: uma janela sobre quatro telas</h2>
+    <div class="txt-cols">
+      <p>O espaço de nametables tem 4 telas em quadrado (512×480), mas a VRAM só tem 2 KB, o que cabe duas. As outras duas são espelhos, e o cartucho escolhe quais: espelhamento vertical para jogos que rolam para os lados, horizontal para os que rolam para cima e para baixo.</p>
+      <p>Rolar é só mover uma janela de 256×240 sobre esse espaço. Dentro da PPU a posição mora num registrador de 15 bits, o <code>v</code>, mais 3 bits de ajuste fino. Troque o espelhamento com a rolagem andando para os lados e veja a tela se repetir.</p>
+    </div>
+  </div>
+  <div class="sec-fig">
+    <div class="painel rol-painel">
+      <div class="rol-esq">
+        <div class="rot">Espaço de nametables: $2000–$2FFF</div>
+        <div class="rol-mundo" id="rol-mundo-wrap"><canvas id="rol-mundo" class="px" width="512" height="480"></canvas><canvas id="rol-janela" width="512" height="480"></canvas><div class="rol-rotulos" id="rol-rotulos"></div></div>
+      </div>
+      <div class="rol-dir">
+        <div class="rot">O que aparece na TV</div>
+        <div class="tela-tv"><canvas id="rol-tv" class="px" width="256" height="240"></canvas></div>
+        <div class="seg" role="group" aria-label="Espelhamento"><button data-esp="v" aria-pressed="true">Espelhamento vertical</button><button data-esp="h" aria-pressed="false">Horizontal</button></div>
+        <label class="faixa">rolagem X <input type="range" id="rol-x" min="0" max="511" value="0"><b id="rol-xv">0</b></label>
+        <label class="faixa">rolagem Y <input type="range" id="rol-y" min="0" max="479" value="0"><b id="rol-yv">0</b></label>
+        <label class="chk"><input type="checkbox" id="rol-auto" checked> rolar sozinho para a direita</label>
+        <div class="rol-bits" id="rol-bits"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ CARTUCHO ============ -->
+<section class="sec larga" id="cartucho">
+  <div class="sec-txt">
+    <h2>O cartucho: o arquivo .nes e os mappers</h2>
+    <div class="txt-cols">
+      <p>Um arquivo .nes é o conteúdo do cartucho com um cabeçalho de 16 bytes na frente, no formato iNES. Ele diz o tamanho do PRG (o código), do CHR (os desenhos), o espelhamento e o número do mapper. Escolha um tipo de cartucho e passe o mouse nos bytes.</p>
+      <p>O mapper é o circuito do cartucho que deixa um jogo ter mais ROM do que a CPU enxerga. A CPU só vê 32 KB por vez; escrever num endereço de ROM não grava nada, mas o mapper entende como “troque o banco”.</p>
+    </div>
+  </div>
+  <div class="sec-fig">
+    <div class="painel cab-painel">
+      <div class="atalhos" id="cab-presets"></div>
+      <div class="cab-bytes" id="cab-bytes"></div>
+      <div class="cab-corpo">
+        <div class="cab-det" id="cab-det" aria-live="polite"></div>
+        <dl class="cab-resumo" id="cab-resumo"></dl>
+      </div>
+      <div class="rot">Como o arquivo está organizado</div>
+      <div class="cab-arquivo" id="cab-arquivo"></div>
+    </div>
+    <div class="cart-duo">
+      <div class="painel">
+        <div class="rot">UxROM (mapper 2): o jogo escreve um número em $8000 e o banco muda</div>
+        <div class="scroll"><svg id="banco-svg" viewBox="0 0 640 330" role="img" aria-label="8 bancos de 16 KB de PRG-ROM; um deles aparece em $8000 a $BFFF, o último fica fixo em $C000 a $FFFF"></svg></div>
+        <div class="atalhos" id="banco-btns"></div>
+      </div>
+      <div class="painel">
+<pre><code class="rs">pub trait Mapper {
+    fn cpu_read(&amp;self, addr: u16) -&gt; u8;
+    fn cpu_write(&amp;mut self, addr: u16, val: u8);
+    fn chr_read(&amp;self, addr: u16) -&gt; u8;
+    fn chr_write(&amp;mut self, addr: u16, val: u8);
+    fn espelhamento(&amp;self) -&gt; Espelhamento;
+    fn irq(&amp;self) -&gt; bool { false } // só o MMC3 usa
+}
+
+// UxROM: um registrador e duas contas
+impl Mapper for UxRom {
+    fn cpu_read(&amp;self, addr: u16) -&gt; u8 {
+        let a = addr as usize;
+        match addr {
+            0x8000..=0xBFFF =&gt; self.prg[self.banco * 0x4000 + a - 0x8000],
+            0xC000..=0xFFFF =&gt; self.prg[(self.bancos - 1) * 0x4000 + a - 0xC000],
+            _ =&gt; 0,
+        }
+    }
+    fn cpu_write(&amp;mut self, addr: u16, val: u8) {
+        if addr &gt;= 0x8000 {
+            self.banco = (val &amp; 0x0F) as usize % self.bancos;
+        }
+    }
+    // ...
+}</code></pre>
+      </div>
+    </div>
+    <div class="scroll">
+      <table class="mappers">
+        <thead><tr><th>nº</th><th>nome</th><th>o que ele troca</th><th>jogos conhecidos</th></tr></thead>
+        <tbody>
+          <tr><td>0</td><td>NROM</td><td>nada: 16 ou 32 KB de PRG e 8 KB de CHR fixos</td><td>Super Mario Bros., Donkey Kong, Excitebike</td></tr>
+          <tr><td>1</td><td>MMC1</td><td>PRG em bancos de 16 ou 32 KB, CHR de 4 ou 8 KB e o espelhamento; escrita serial, 1 bit por vez</td><td>The Legend of Zelda, Metroid, Mega Man 2</td></tr>
+          <tr><td>2</td><td>UxROM</td><td>um banco de 16 KB em $8000; CHR é RAM</td><td>Mega Man, Castlevania, Contra</td></tr>
+          <tr><td>3</td><td>CNROM</td><td>CHR em bancos de 8 KB</td><td>Gradius, Arkanoid</td></tr>
+          <tr><td>4</td><td>MMC3</td><td>PRG em 8 KB, CHR em 1 e 2 KB, e uma interrupção numa linha escolhida da tela</td><td>Super Mario Bros. 3, Kirby’s Adventure</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="nota">Esses cinco mappers cobrem a grande maioria dos jogos lançados. Os outros (centenas) entram depois, um arquivo por mapper, sem mexer no resto do emulador.</p>
+  </div>
+</section>
+
+<!-- ============ SOM ============ -->
+<section class="sec larga" id="som">
+  <div class="sec-txt">
+    <h2>O som: cinco canais simples</h2>
+    <div class="txt-cols">
+      <p>A APU fica dentro do chip da CPU e gera cinco sinais: dois pulsos (onda quadrada em 4 larguras), um triângulo, um ruído e o DMC, que toca amostras de 1 bit. Cada canal tem um contador que conta ciclos de CPU; quando chega a zero, a onda dá o próximo passo. A frequência sai da conta <code>1 789 773 ÷ (16 × (período + 1))</code> nos pulsos.</p>
+      <p>O emulador calcula os canais a cada ciclo, mistura do jeito não linear do circuito e entrega cerca de 44 100 amostras por segundo à placa de som. Clique em tocar: o som abaixo é gerado com as mesmas regras.</p>
+    </div>
+  </div>
+  <div class="sec-fig">
+    <div class="apu-grade">
+      <article class="painel canal">
+        <header><h3>Pulso 1 e 2</h3><button class="tocar" data-canal="pulso">Tocar</button></header>
+        <div class="fig fig-onda"><canvas data-onda="pulso"></canvas></div>
+        <div class="seg seg-mini" role="group" aria-label="Largura do pulso" id="apu-duty">
+          <button data-d="0" aria-pressed="false">12,5%</button><button data-d="1" aria-pressed="false">25%</button><button data-d="2" aria-pressed="true">50%</button><button data-d="3" aria-pressed="false">75%</button>
+        </div>
+        <p class="seq" id="apu-seq"></p>
+        <p>Uma sequência de 8 passos escolhe a largura. Envelope de volume, “sweep” que desliza o tom e contador de duração completam o canal.</p>
+      </article>
+      <article class="painel canal">
+        <header><h3>Triângulo</h3><button class="tocar" data-canal="tri">Tocar</button></header>
+        <div class="fig fig-onda"><canvas data-onda="tri"></canvas></div>
+        <p>32 degraus: desce de 15 a 0 e sobe de volta. Não tem controle de volume, só liga e desliga. É o baixo da maioria das músicas.</p>
+      </article>
+      <article class="painel canal">
+        <header><h3>Ruído</h3><button class="tocar" data-canal="ruido">Tocar</button></header>
+        <div class="fig fig-onda"><canvas data-onda="ruido"></canvas></div>
+        <label class="chk"><input type="checkbox" id="apu-curto"> modo curto (tom metálico)</label>
+        <p>Um registrador de 15 bits que se embaralha a cada passo (LFSR). Vira chimbal, explosão, passo, vento.</p>
+      </article>
+      <article class="painel canal">
+        <header><h3>DMC</h3><button class="tocar" data-canal="dmc">Tocar</button></header>
+        <div class="fig fig-onda"><canvas data-onda="dmc"></canvas></div>
+        <p>Lê bits da ROM pela DMA, roubando ciclos da CPU. Bit 1 sobe o nível em 2, bit 0 desce 2. Usado para bumbos, vozes e baixos com timbre.</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- ============ CONTROLE ============ -->
+<section class="sec" id="controle">
+  <div class="sec-txt">
+    <h2>O controle: oito botões em fila</h2>
+    <p>Dentro do controle há um registrador de deslocamento de 8 bits. O jogo escreve 1 e depois 0 em $4016 para tirar uma “foto” dos botões. Depois, cada leitura de $4016 devolve um botão, na ordem A, B, Select, Start, cima, baixo, esquerda, direita. Da nona leitura em diante volta sempre 1.</p>
+    <p>Clique no controle e use as setas, <kbd>X</kbd> (A), <kbd>Z</kbd> (B), <kbd>Shift</kbd> (Select) e <kbd>Enter</kbd> (Start), ou clique nos botões desenhados.</p>
+<pre><code class="rs">pub fn write(&amp;mut self, val: u8) {
+    self.strobe = val &amp; 1 == 1;
+    if self.strobe { self.registro = self.botoes; }
+}
+pub fn read(&amp;mut self) -&gt; u8 {
+    if self.strobe { return self.botoes &amp; 1; }
+    let bit = self.registro &amp; 1;
+    self.registro = (self.registro &gt;&gt; 1) | 0x80; // entra 1
+    bit
+}</code></pre>
+  </div>
+  <div class="sec-fig">
+    <div class="painel">
+      <div class="pad-wrap" id="pad-wrap" tabindex="0" aria-label="Controle: clique e use o teclado"><svg id="pad-svg" viewBox="0 0 520 220" role="img" aria-label="Controle com direcional, Select, Start, B e A"></svg></div>
+      <div class="rot">Botões agora (bit 0 à esquerda)</div>
+      <div class="pad-reg" id="pad-botoes"></div>
+      <div class="rot">Registrador de deslocamento (o próximo a sair está à esquerda)</div>
+      <div class="pad-reg" id="pad-reg"></div>
+      <div class="botoes"><button id="pad-strobe" class="pri">Escrever 1 e 0 em $4016</button><button id="pad-ler">Ler $4016</button><button id="pad-8">Ler 8 vezes</button></div>
+      <ol class="pad-log" id="pad-log"></ol>
+    </div>
+  </div>
+</section>
+
+<!-- ============ RUST ============ -->
+<section class="sec larga" id="rust">
+  <div class="sec-txt">
+    <h2>Como isso vira código</h2>
+    <div class="txt-cols">
+      <p>A mesma receita do rustboy: <code>minifb</code> para janela e teclado, otimização ligada nas dependências mesmo em debug e um módulo por chip. O som precisa de mais uma peça, o <code>cpal</code>, porque o minifb não toca áudio.</p>
+      <p>A ordem de construção segue a do hardware, e cada passo termina num checkpoint que dá para verificar. Só se avança quando ele fecha; assim, um bug está sempre no último pedaço escrito.</p>
+    </div>
+  </div>
+  <div class="sec-fig">
+    <div class="rust-duo">
+      <div class="painel">
+<pre class="arvore"><b>rustnes/</b>
+├─ Cargo.toml          <i>minifb, cpal</i>
+└─ src/
+   ├─ main.rs          <i>janela, teclado, laço de quadros</i>
+   ├─ nes.rs           <i>junta tudo: step() e quadro()</i>
+   ├─ <span class="k-cpu">bus.rs</span>           <i>mapa de memória da CPU</i>
+   ├─ <span class="k-cpu">cpu/</span>
+   │  ├─ mod.rs        <i>buscar, decodificar, executar</i>
+   │  ├─ opcodes.rs    <i>os 256 opcodes: nome, modo, ciclos</i>
+   │  └─ modos.rs      <i>13 modos de endereçamento</i>
+   ├─ <span class="k-ppu">ppu/</span>
+   │  ├─ mod.rs        <i>$2000–$2007, linhas e pontos, NMI</i>
+   │  ├─ fundo.rs      <i>tiles, nametables, rolagem</i>
+   │  ├─ sprites.rs    <i>OAM, 8 por linha, sprite 0</i>
+   │  └─ paleta.rs     <i>as 64 cores</i>
+   ├─ <span class="k-apu">apu/</span>             <i>pulso, triângulo, ruído, DMC, mixer</i>
+   ├─ <span class="k-cart">cartucho.rs</span>      <i>leitura do iNES</i>
+   ├─ <span class="k-cart">mapper/</span>          <i>trait Mapper, nrom, mmc1, uxrom, cnrom, mmc3</i>
+   └─ <span class="k-pad">controle.rs</span>      <i>$4016 e $4017</i></pre>
+      </div>
+      <ol class="roteiro">
+        <li><b>Cartucho</b><span>Ler o cabeçalho iNES e separar PRG e CHR.</span><em>Imprime “mapper 0, PRG 32 KB, CHR 8 KB, vertical”.</em></li>
+        <li><b>CPU e barramento</b><span>Os 151 opcodes oficiais e os 13 modos de endereçamento.</span><em>O log do nestest bate até a última linha.</em></li>
+        <li><b>Tiles</b><span>Decodificar o CHR em pixels de 2 bits.</span><em>A janela mostra as duas pattern tables do jogo.</em></li>
+        <li><b>Fundo</b><span>Nametables, atributos e paletas.</span><em>A tela de título aparece parada e com as cores certas.</em></li>
+        <li><b>Tempo e NMI</b><span>341 pontos × 262 linhas, vblank e interrupção.</span><em>A tela de título anima.</em></li>
+        <li><b>Sprites</b><span>OAM, DMA em $4014, 8 por linha, sprite 0 hit.</span><em>Os personagens aparecem.</em></li>
+        <li><b>Controle</b><span>$4016 e o registrador de deslocamento.</span><em>Jogos NROM ficam jogáveis.</em></li>
+        <li><b>Rolagem</b><span>Os registradores v, t, x e w no meio do quadro.</span><em>A rolagem fica lisa, sem tremer nem rasgar.</em></li>
+        <li><b>Som</b><span>Os 5 canais, o frame counter e a mixagem.</span><em>A música toca no tom e no ritmo certos.</em></li>
+        <li><b>Mappers</b><span>MMC1, UxROM, CNROM e MMC3.</span><em>A maior parte da biblioteca roda.</em></li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="rodape">
+  <p>Explicador do rustnes. Cenas, tiles e sprites desta página são desenhos originais gerados no próprio navegador; as cores vêm de uma paleta NTSC aproximada do 2C02.</p>
+</footer>
+
+<script src="js/comum.js"></script>
+<script src="js/placa.js"></script>
+<script src="js/relogio.js"></script>
+<script src="js/cpu.js"></script>
+<script src="js/memoria.js"></script>
+<script src="js/tiles.js"></script>
+<script src="js/tela.js"></script>
+<script src="js/sprites.js"></script>
+<script src="js/feixe.js"></script>
+<script src="js/rolagem.js"></script>
+<script src="js/cartucho.js"></script>
+<script src="js/apu.js"></script>
+<script src="js/controle.js"></script>
+</body>
+</html>

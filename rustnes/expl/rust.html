@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>Rust visual</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Alfa+Slab+One&family=Fira+Code:wght@400;500;600&family=Fira+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="rust.css">
+</head>
+<body>
+
+<header class="hero">
+  <div class="hero-in">
+    <a class="volta" href="index.html">Ver também: como o rustnes vai funcionar</a>
+    <div class="hero-topo">
+      <h1>Rust, do código ao executável</h1>
+      <p class="lead">Rust é uma linguagem compilada: o programa inteiro passa por um compilador rigoroso antes de rodar. Ele confere tipos, quem é dono de cada pedaço de memória e por quanto tempo, e só então gera código de máquina tão rápido quanto C. Os erros aparecem aqui, não com o emulador rodando.</p>
+    </div>
+    <figure class="pipe">
+      <div class="seg seg-claro" role="group" aria-label="Que código compilar" id="pipe-modo">
+        <button data-m="ok" aria-pressed="true">Código certo</button><button data-m="tipo" aria-pressed="false">Erro de tipo</button><button data-m="dono" aria-pressed="false">Erro de ownership</button>
+      </div>
+      <div class="pipe-trilho" id="pipe">
+        <div class="est" data-e="0"><b>main.rs</b><span>o seu código</span></div>
+        <div class="est" data-e="1"><b>cargo</b><span>lê o Cargo.toml, baixa crates, chama o rustc</span></div>
+        <div class="est" data-e="2"><b>análise</b><span>o texto vira uma árvore de sintaxe</span></div>
+        <div class="est" data-e="3"><b>tipos</b><span>todo valor tem um tipo conhecido</span></div>
+        <div class="est" data-e="4"><b>borrow checker</b><span>quem é dono de quê, e até quando</span></div>
+        <div class="est" data-e="5"><b>LLVM</b><span>otimiza e gera código de máquina</span></div>
+        <div class="est" data-e="6"><b>binário</b><span>target/debug/rustnes</span></div>
+        <i class="pipe-tok" id="pipe-tok"></i>
+      </div>
+      <div class="pipe-baixo">
+        <pre class="pipe-src"><code class="rs" id="pipe-src"></code></pre>
+        <pre class="term" id="pipe-saida"></pre>
+      </div>
+    </figure>
+  </div>
+</header>
+
+<nav class="indice" aria-label="Seções"><div class="indice-in">
+  <a href="#cargo">Cargo</a><a href="#variaveis">Variáveis</a><a href="#tipos">Inteiros</a><a href="#fluxo">if, loops, match</a><a href="#funcoes">Funções</a><a href="#ownership">Ownership</a><a href="#oop">Structs e traits</a><a href="#enums">Enums e erros</a><a href="#colecoes">Coleções</a><a href="#modulos">Módulos</a><a href="#no-rustnes">No rustnes</a>
+</div></nav>
+
+<main>
+
+<!-- ============ CARGO ============ -->
+<section class="sec" id="cargo">
+  <div class="sec-txt">
+    <h2>Cargo: criar, compilar, rodar</h2>
+    <p>O compilador se chama <code>rustc</code>, mas quase ninguém o chama direto. O <strong>Cargo</strong> cuida do projeto: cria a estrutura, baixa dependências (as crates), compila na ordem certa, roda e testa.</p>
+    <p>Dois perfis importam. <strong>debug</strong> (padrão) compila rápido e gera um binário lento, cheio de checagens. <strong>release</strong> otimiza tudo: demora mais para compilar e roda muitas vezes mais rápido. Para emulador isso pesa: no rustboy, sem otimização, a tela rodava a 5 quadros por segundo. Por isso o <code>Cargo.toml</code> liga <code>opt-level</code> mesmo no debug.</p>
+    <p>Clique nos comandos e veja o que cada um faz no terminal e na pasta do projeto.</p>
+  </div>
+  <div class="sec-fig">
+    <div class="painel">
+      <div class="atalhos" id="cargo-cmds"></div>
+      <div class="cargo-duo">
+        <pre class="term term-alto" id="cargo-term" aria-live="polite"></pre>
+        <div class="cargo-arv">
+          <div class="rot">Pasta do projeto</div>
+          <ul class="arv" id="cargo-arv"></ul>
+        </div>
+      </div>
+      <p class="pp-txt" id="cargo-explica"></p>
+      <p class="mini">Saídas de exemplo, no formato do Cargo atual; caminhos e tempos variam na sua máquina.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ VARIÁVEIS ============ -->
+<section class="sec larga" id="variaveis">
+  <div class="sec-txt">
+    <h2>Variáveis: imutáveis até que você diga o contrário</h2>
+    <div class="txt-cols">
+      <p><code>let</code> cria uma variável, e ela é <strong>imutável</strong> por padrão. Para poder mudar, escreva <code>let mut</code>. O tipo quase sempre é deduzido pelo compilador, mas você pode escrever explícito: <code>let x: u8 = 250;</code>.</p>
+      <p>Declarar de novo com o mesmo nome cria outra variável que esconde a anterior (<em>shadowing</em>). <code>const</code> é um valor fixo em tempo de compilação, com nome em MAIÚSCULAS e tipo obrigatório. Avance o programa e veja as caixas na memória.</p>
+    </div>
+  </div>
+  <div class="sec-fig">
+    <div class="pp painel" id="pp-var">
+      <div class="pp-grade"><pre class="pp-code"></pre><div class="pp-fig"></div></div>
+      <p class="pp-txt" aria-live="polite"></p>
+      <div class="pp-nav"><button data-a="ini">Início</button><button data-a="ant">Voltar</button><span class="pp-n"></span><button data-a="prox" class="pri">Avançar</button><button data-a="auto">Tocar</button></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ INTEIROS ============ -->
+<section class="sec" id="tipos">
+  <div class="sec-txt">
+    <h2>Inteiros têm tamanho e sinal</h2>
+    <p>O nome diz tudo: <code>u8</code> é sem sinal com 8 bits (0 a 255), <code>i8</code> tem sinal (−128 a 127), e assim por diante até 128 bits. <code>usize</code> tem o tamanho de um endereço da máquina e é o tipo dos índices de array.</p>
+    <p>Num emulador quase tudo é <code>u8</code> (registradores, bytes) e <code>u16</code> (endereços). E o hardware “dá a volta”: 255 + 1 vira 0. Em Rust, estourar um inteiro com <code>+</code> no modo debug <strong>para o programa</strong> (panic). Para ter o comportamento do hardware, peça explicitamente: <code>wrapping_add</code>.</p>
+    <p>Conversões nunca são automáticas: <code>x as u16</code>, <code>(addr &amp; 0xFF) as u8</code>.</p>
+  </div>
+  <div class="sec-fig">
+    <div class="painel bits-painel">
+      <div class="seg" role="group" aria-label="Tipo" id="bits-tipo">
+        <button data-t="u8" aria-pressed="true">u8</button><button data-t="i8" aria-pressed="false">i8</button><button data-t="u16" aria-pressed="false">u16</button><button data-t="i16" aria-pressed="false">i16</button>
+      </div>
+      <div class="bits-valor"><span class="grande" id="bits-dec">250</span><span id="bits-hex">0xFA</span><span id="bits-faixa">0 a 255</span></div>
+      <div class="bits-grade" id="bits-grade" aria-label="Bits do valor; clique para ligar ou desligar"></div>
+      <input type="range" id="bits-slider" aria-label="Valor">
+      <div class="botoes">
+        <button data-op="add">x + 1</button><button data-op="wadd">x.wrapping_add(1)</button><button data-op="cadd">x.checked_add(1)</button><button data-op="sub">x − 1</button><button data-op="wsub">x.wrapping_sub(1)</button>
+      </div>
+      <pre class="term term-curto" id="bits-saida"></pre>
+    </div>
+  </div>
+</section>
+
+<!-- ============ FLUXO ============ -->
+<section class="sec larga" id="fluxo">
+  <div class="sec-txt">
+    <h2>if, loops e match</h2>
+    <div class="txt-cols">
+      <p>Em Rust quase tudo é <strong>expressão</strong>: <code>if</code>, <code>match</code> e até um bloco <code>{ }</code> devolvem valor. Não há o operador <code>? :</code> porque o próprio <code>if</code> já serve. Há três laços: <code>loop</code> (infinito, sai com <code>break</code>), <code>while</code> e <code>for</code>, que percorre qualquer coisa iterável.</p>
+      <p><code>match</code> compara um valor com padrões, de cima para baixo, e executa o primeiro que casar. O compilador exige que todos os casos estejam cobertos; o <code>_</code> pega o resto. É a ferramenta central do emulador: a CPU é um <code>match</code> gigante no opcode.</p>
+    </div>
+  </div>
+  <div class="sec-fig">
+    <div class="fluxo-duo">
+      <div class="painel">
+        <div class="rot">for percorrendo um intervalo</div>
+        <div class="atalhos" id="for-faixas"></div>
+        <pre class="pp-code"><code class="rs" id="for-code"></code></pre>
+        <div class="for-celulas" id="for-celulas"></div>
+        <div class="for-estado"><span>i = <b id="for-i">–</b></span><span>soma = <b id="for-soma">0</b></span></div>
+      </div>
+      <div class="painel">
+        <div class="rot">match testando um opcode, de cima para baixo</div>
+        <label class="faixa">opcode <input type="range" id="match-op" min="0" max="255" value="169"><b id="match-hex">$A9</b></label>
+        <div class="atalhos" id="match-atalhos"></div>
+        <pre class="pp-code match-code" id="match-code"></pre>
+        <p class="pp-txt" id="match-txt"></p>
+      </div>
+    </div>
+    <div class="exemplos">
+      <div class="painel"><div class="rot">if é expressão</div><pre><code class="rs">let nome = if vidas &gt; 0 { "jogando" } else { "fim" };</code></pre></div>
+      <div class="painel"><div class="rot">loop devolve valor no break</div><pre><code class="rs">let ciclos = loop {
+    let c = cpu.step(&amp;mut bus);
+    if c &gt; 0 { break c; }
+};</code></pre></div>
+      <div class="painel"><div class="rot">while com condição</div><pre><code class="rs">while !ppu.quadro_pronto() {
+    nes.step();
+}</code></pre></div>
+      <div class="painel"><div class="rot">for em coleções, com índice</div><pre><code class="rs">for (i, byte) in rom.iter().enumerate() {
+    println!("{i:04X}: {byte:02X}");
+}</code></pre></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ FUNÇÕES ============ -->
+<section class="sec larga" id="funcoes">
+  <div class="sec-txt">
+    <h2>Funções e a pilha de chamadas</h2>
+    <div class="txt-cols">
+      <p><code>fn nome(param: Tipo) -&gt; Retorno { ... }</code>. Parâmetros sempre com tipo. O valor devolvido é a <strong>última expressão do bloco, sem ponto e vírgula</strong>; <code>return</code> existe para sair mais cedo. Colocar <code>;</code> no fim transforma a expressão em comando e a função passa a devolver <code>()</code>, o “nada”.</p>
+      <p>Cada chamada empilha um quadro com as variáveis locais e, ao terminar, o quadro sai da pilha e as variáveis deixam de existir. Avance e acompanhe a pilha crescer e encolher.</p>
+    </div>
+  </div>
+  <div class="sec-fig">
+    <div class="pp painel" id="pp-fn">
+      <div class="pp-grade"><pre class="pp-code"></pre><div class="pp-fig"></div></div>
+      <p class="pp-txt" aria-live="polite"></p>
+      <div class="pp-nav"><button data-a="ini">Início</button><button data-a="ant">Voltar</button><span class="pp-n"></span><button data-a="prox" class="pri">Avançar</button><button data-a="auto">Tocar</button></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ OWNERSHIP ============ -->
+<section class="sec larga" id="ownership">
+  <div class="sec-txt">
+    <h2>Ownership: cada valor tem um dono</h2>
+    <div class="txt-cols">
+      <div>
+        <p>É a ideia que torna Rust diferente. Não há coletor de lixo e você não chama <code>free</code>: o compilador decide quando liberar memória seguindo três regras.</p>
+        <ol class="regras">
+          <li>Cada valor tem <strong>um dono</strong>, uma variável.</li>
+          <li>Só existe <strong>um dono por vez</strong>. Atribuir um <code>String</code> a outra variável <em>move</em> o valor; a antiga deixa de valer.</li>
+          <li>Quando o dono sai do escopo, o valor é <strong>liberado</strong> (drop).</li>
+        </ol>
+      </div>
+      <div>
+        <p>Para usar sem tomar posse, você <strong>empresta</strong> com uma referência:</p>
+        <ul class="regras">
+          <li><code class="c-ref">&amp;x</code>: empréstimo de leitura. Pode haver vários ao mesmo tempo.</li>
+          <li><code class="c-mut">&amp;mut x</code>: empréstimo para modificar. Só um, e ninguém mais lê enquanto ele existe.</li>
+        </ul>
+        <p>Tipos pequenos como <code>u8</code>, <code>u16</code> e <code>bool</code> são <code>Copy</code>: atribuir copia, sem mover. Por isso o código do emulador quase não esbarra nisso.</p>
+      </div>
+    </div>
+  </div>
+  <div class="sec-fig">
+    <div class="pp painel" id="pp-dono">
+      <div class="pp-grade"><pre class="pp-code"></pre><div class="pp-fig"></div></div>
+      <p class="pp-txt" aria-live="polite"></p>
+      <div class="pp-nav"><button data-a="ini">Início</button><button data-a="ant">Voltar</button><span class="pp-n"></span><button data-a="prox" class="pri">Avançar</button><button data-a="auto">Tocar</button></div>
+    </div>
+    <div class="painel erros-painel">
+      <div class="rot">E se quebrar as regras? O compilador recusa:</div>
+      <div class="atalhos" id="dono-erros"></div>
+      <pre class="term" id="dono-erro"></pre>
+    </div>
+  </div>
+</section>
+
+<!-- ============ OOP ============ -->
+<section class="sec larga" id="oop">
+  <div class="sec-txt">
+    <h2>Orientação a objetos sem classes</h2>
+    <div class="txt-cols">
+      <p>Rust separa o que uma classe junta. <code>struct</code> guarda os dados. <code>impl</code> põe métodos nesse tipo; o primeiro parâmetro diz como o método usa o objeto: <code class="c-ref">&amp;self</code> só lê, <code class="c-mut">&amp;mut self</code> modifica, <code>self</code> consome. Não existe construtor especial: por convenção, uma função <code>new()</code> devolve a instância.</p>
+      <p>Não há herança. Comportamento comum vira uma <code>trait</code>, um contrato que vários tipos implementam, como interfaces. Para guardar “qualquer tipo que implemente Mapper” usa-se <code>Box&lt;dyn Mapper&gt;</code>, e a função certa é escolhida em tempo de execução por uma tabela (vtable). Dados comuns se reúnem por composição: o <code>Nes</code> <em>tem</em> uma CPU, não <em>é</em> uma.</p>
+    </div>
+  </div>
+  <div class="sec-fig">
+    <div class="oop-duo">
+      <div class="painel">
+        <div class="rot">struct + impl: chame os métodos</div>
+        <pre class="pp-code" id="oop-code"></pre>
+        <div class="atalhos" id="oop-btns"></div>
+        <div class="oop-obj" id="oop-obj"></div>
+        <p class="pp-txt" id="oop-txt"></p>
+      </div>
+      <div class="painel">
+        <div class="rot">trait + dyn: o mesmo chamado, implementações diferentes</div>
+        <div class="seg" role="group" aria-label="Qual mapper está no cartucho" id="dyn-tipo"><button data-t="Nrom" aria-pressed="false">Nrom</button><button data-t="UxRom" aria-pressed="true">UxRom</button><button data-t="Mmc1" aria-pressed="false">Mmc1</button></div>
+        <div class="dyn-fig" id="dyn-fig"></div>
+        <div class="botoes"><button id="dyn-chamar" class="pri">cart.cpu_read(0x8000)</button></div>
+        <p class="pp-txt" id="dyn-txt"></p>
+      </div>
+    </div>
+    <div class="scroll">
+      <table class="comp">
+        <thead><tr><th>Em linguagens com classes</th><th>Em Rust</th><th>No rustnes</th></tr></thead>
+        <tbody>
+          <tr><td>classe</td><td><code>struct</code> + <code>impl</code></td><td><code>struct Cpu</code>, <code>impl Cpu</code></td></tr>
+          <tr><td>construtor</td><td>função associada <code>new()</code></td><td><code>Cpu::new()</code></td></tr>
+          <tr><td><code>this</code></td><td><code>self</code>, <code>&amp;self</code>, <code>&amp;mut self</code></td><td><code>fn step(&amp;mut self, bus: &amp;mut Bus)</code></td></tr>
+          <tr><td>interface</td><td><code>trait</code></td><td><code>trait Mapper</code></td></tr>
+          <tr><td>herança</td><td>composição + traits</td><td><code>struct Nes { cpu, bus }</code></td></tr>
+          <tr><td>método virtual</td><td><code>Box&lt;dyn Trait&gt;</code> (ou genéricos)</td><td><code>Box&lt;dyn Mapper&gt;</code> no cartucho</td></tr>
+          <tr><td><code>null</code></td><td><code>Option&lt;T&gt;</code></td><td><code>Option&lt;u8&gt;</code> para “talvez um byte”</td></tr>
+          <tr><td>exceções</td><td><code>Result&lt;T, E&gt;</code> e <code>?</code></td><td>carregar a ROM</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- ============ ENUMS ============ -->
+<section class="sec larga" id="enums">
+  <div class="sec-txt">
+    <h2>Enums, Option e Result: sem null, sem exceção</h2>
+    <div class="txt-cols">
+      <p>Um <code>enum</code> é um tipo que é <em>uma</em> entre várias variantes, e cada variante pode carregar dados. Rust não tem <code>null</code>: um valor que pode faltar é <code>Option&lt;T&gt;</code>, que vale <code>Some(x)</code> ou <code>None</code>, e o compilador obriga a tratar os dois casos.</p>
+      <p>Erros também são valores: <code>Result&lt;T, E&gt;</code> é <code>Ok(valor)</code> ou <code>Err(erro)</code>. O operador <code>?</code> desembrulha um <code>Ok</code> ou devolve o <code>Err</code> na hora para quem chamou. Escolha um arquivo e veja o caminho dentro da função.</p>
+    </div>
+  </div>
+  <div class="sec-fig">
+    <div class="enum-duo">
+      <div class="painel">
+        <div class="atalhos" id="res-arquivos"></div>
+        <pre class="pp-code" id="res-code"></pre>
+        <div class="res-saida" id="res-saida"></div>
+      </div>
+      <div class="painel enum-tipos">
+        <div class="rot">Como os enums ficam na memória: uma etiqueta e os dados da variante</div>
+        <div id="enum-vis"></div>
+<pre><code class="rs">enum Espelhamento { Horizontal, Vertical, QuatroTelas }
+
+match cart.espelhamento() {
+    Espelhamento::Horizontal =&gt; /* ... */,
+    Espelhamento::Vertical =&gt; /* ... */,
+    Espelhamento::QuatroTelas =&gt; /* ... */,
+}
+
+if let Some(b) = rom.get(i) { /* b: &amp;u8 */ }</code></pre>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ COLEÇÕES ============ -->
+<section class="sec larga" id="colecoes">
+  <div class="sec-txt">
+    <h2>Arrays, Vec e slices</h2>
+    <div class="txt-cols">
+      <p><code>[u8; 2048]</code> é um array de tamanho fixo, conhecido na compilação, e mora inteiro onde for declarado: é a RAM do NES. <code>Vec&lt;u8&gt;</code> cresce em tempo de execução: na pilha ficam só três números (ponteiro, tamanho e capacidade) e os dados ficam no heap. Quando enche, ele pede um bloco com o dobro de espaço e copia tudo.</p>
+      <p>Um <strong>slice</strong> <code>&amp;[u8]</code> é uma janela emprestada sobre um pedaço de array ou Vec: ponteiro + tamanho, sem copiar nada. É assim que o carregador entrega o PRG e o CHR de dentro do arquivo. Índice fora do limite não lê lixo: o programa para com uma mensagem.</p>
+    </div>
+  </div>
+  <div class="sec-fig">
+    <div class="col-duo">
+      <div class="painel">
+        <div class="rot">Vec&lt;u8&gt;: empurre valores e veja a capacidade dobrar</div>
+        <div class="botoes"><button id="vec-push" class="pri">v.push(…)</button><button id="vec-pop">v.pop()</button><button id="vec-limpa">Vec::new()</button></div>
+        <div class="vec-fig" id="vec-fig"></div>
+        <p class="pp-txt" id="vec-txt"></p>
+      </div>
+      <div class="painel">
+        <div class="rot">Slice: uma janela sobre o array, sem cópia</div>
+        <div class="sl-arr" id="sl-arr"></div>
+        <label class="faixa">início <input type="range" id="sl-a" min="0" max="16" value="4"><b id="sl-av">4</b></label>
+        <label class="faixa">fim <input type="range" id="sl-b" min="0" max="16" value="10"><b id="sl-bv">10</b></label>
+        <pre class="pp-code"><code class="rs" id="sl-code"></code></pre>
+        <p class="pp-txt" id="sl-txt"></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ MÓDULOS ============ -->
+<section class="sec" id="modulos">
+  <div class="sec-txt">
+    <h2>Módulos, pub e use</h2>
+    <p>Cada arquivo é um módulo. O <code>main.rs</code> declara os módulos com <code>mod cpu;</code> e o compilador procura <code>cpu.rs</code> ou <code>cpu/mod.rs</code>. Tudo é <strong>privado por padrão</strong>: o que outro módulo pode ver leva <code>pub</code>. <code>use</code> traz um nome para perto, para não escrever o caminho inteiro.</p>
+    <p>Dependências externas vão no <code>Cargo.toml</code> e são usadas do mesmo jeito: <code>use minifb::Window;</code>.</p>
+  </div>
+  <div class="sec-fig">
+    <div class="mod-duo">
+      <div class="painel">
+        <div class="rot">src/main.rs</div>
+<pre><code class="rs">mod bus;
+mod cartucho;
+mod cpu;          // procura cpu.rs ou cpu/mod.rs
+mod ppu;
+
+use bus::Bus;
+use cpu::Cpu;
+
+fn main() {
+    let mut bus = Bus::new(cartucho::carregar("jogo.nes"));
+    let mut cpu = Cpu::new();
+    loop { cpu.step(&amp;mut bus); }
+}</code></pre>
+      </div>
+      <div class="painel">
+        <div class="rot">src/cpu/mod.rs</div>
+<pre><code class="rs">mod opcodes;              // privado: só a cpu usa
+
+use crate::bus::Bus;      // crate = a raiz do projeto
+
+pub struct Cpu {
+    pub pc: u16,          // visível fora
+    ciclos: u64,          // privado
+}
+
+impl Cpu {
+    pub fn new() -&gt; Self { Cpu { pc: 0, ciclos: 0 } }
+    pub fn step(&amp;mut self, bus: &amp;mut Bus) -&gt; u8 {
+        let op = bus.read(self.pc);
+        opcodes::executar(self, bus, op)
+    }
+}</code></pre>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ NO RUSTNES ============ -->
+<section class="sec larga" id="no-rustnes">
+  <div class="sec-txt">
+    <h2>Onde cada ideia aparece no rustnes</h2>
+    <div class="txt-cols">
+      <p>Quase tudo nesta página tem um lugar certo no emulador. Esta tabela serve de mapa: quando um capítulo usar uma ideia nova, ela está aqui.</p>
+      <p>O texto completo, com cada regra explicada em detalhe e os erros do compilador traduzidos, está em <code>rustboy/RUST.md</code>.</p>
+    </div>
+  </div>
+  <div class="sec-fig">
+    <div class="scroll">
+      <table class="comp mapa">
+        <thead><tr><th>Ideia</th><th>No emulador</th><th>Exemplo</th></tr></thead>
+        <tbody>
+          <tr><td>u8, u16, wrapping_add</td><td>registradores, endereços, aritmética que dá a volta</td><td><code>self.x = self.x.wrapping_add(1);</code></td></tr>
+          <tr><td>operadores de bits</td><td>flags, tiles, cabeçalho iNES</td><td><code>(hi &gt;&gt; bit) &amp; 1</code></td></tr>
+          <tr><td>array fixo</td><td>RAM, VRAM, OAM, paletas</td><td><code>ram: [u8; 2048]</code></td></tr>
+          <tr><td>Vec e slices</td><td>PRG e CHR, de tamanho variável</td><td><code>prg: Vec&lt;u8&gt;</code>, <code>&amp;bytes[16..]</code></td></tr>
+          <tr><td>match</td><td>decodificar opcodes, mapa de memória</td><td><code>match op { 0xA9 =&gt; ..., }</code></td></tr>
+          <tr><td>struct + impl</td><td>cada chip</td><td><code>impl Ppu { pub fn tick(&amp;mut self) }</code></td></tr>
+          <tr><td>&amp;mut</td><td>a CPU usa o barramento sem ser dona dele</td><td><code>cpu.step(&amp;mut bus)</code></td></tr>
+          <tr><td>trait + Box&lt;dyn&gt;</td><td>mappers trocáveis</td><td><code>mapper: Box&lt;dyn Mapper&gt;</code></td></tr>
+          <tr><td>enum</td><td>espelhamento, modos de endereçamento</td><td><code>enum Modo { Imediato, PaginaZero, ... }</code></td></tr>
+          <tr><td>Result e ?</td><td>abrir e validar o arquivo .nes</td><td><code>let cart = carregar(&amp;bytes)?;</code></td></tr>
+          <tr><td>módulos</td><td>um arquivo por chip</td><td><code>mod cpu; mod ppu; mod apu;</code></td></tr>
+          <tr><td>testes</td><td>conferir opcodes isolados</td><td><code>#[test] fn adc_com_carry()</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="rodape">
+  <p>Explicador visual de Rust para o rustnes. As saídas de terminal são exemplos no formato real do Cargo e do rustc; endereços de memória nos diagramas são ilustrativos.</p>
+</footer>
+
+<script src="js/rust/comum.js"></script>
+<script src="js/rust/pipeline.js"></script>
+<script src="js/rust/variaveis.js"></script>
+<script src="js/rust/fluxo.js"></script>
+<script src="js/rust/funcoes.js"></script>
+<script src="js/rust/ownership.js"></script>
+<script src="js/rust/oop.js"></script>
+<script src="js/rust/enums.js"></script>
+<script src="js/rust/colecoes.js"></script>
+</body>
+</html>
