@@ -244,12 +244,13 @@ impl Ppu {
     // ---------- O relógio ----------
 
     /// Um ponto (pixel) da PPU. São três destes por ciclo de CPU.
-    pub fn tick(&mut self, cart: &dyn Mapper) {
+    /// O cartucho vem como `&mut` porque alguns mappers (o MMC3) contam as linhas.
+    pub fn tick(&mut self, cart: &mut dyn Mapper) {
         let visivel = self.linha < ALTURA as u16;
         let pre_render = self.linha == LINHA_PRE_RENDER;
 
         if visivel && self.ponto == 1 {
-            self.desenhar_linha(cart);
+            self.desenhar_linha(&*cart);
         }
         if visivel && Some(self.ponto) == self.ponto_sprite0 {
             self.status |= STATUS_SPRITE0;
@@ -261,6 +262,9 @@ impl Ppu {
                 256 => self.incrementar_y(),
                 // Volta à coluna onde a linha começou.
                 257 => self.v = (self.v & !0x041F) | (self.t & 0x041F),
+                // A PPU passa a buscar os sprites da próxima linha: no chip real,
+                // é aqui que o fio A12 sobe e o MMC3 conta mais uma linha.
+                260 => cart.linha_da_ppu(),
                 // E, antes do quadro, à fileira onde ele começa.
                 280 if pre_render => self.v = (self.v & !0x7BE0) | (self.t & 0x7BE0),
                 _ => {}
@@ -353,6 +357,8 @@ fn indice_nametable(addr: u16, espelhamento: Espelhamento) -> usize {
         Espelhamento::Vertical => tela % 2,
         Espelhamento::Horizontal => tela / 2,
         Espelhamento::QuatroTelas => tela,
+        Espelhamento::UmaTelaA => 0,
+        Espelhamento::UmaTelaB => 1,
     };
     fisica * 0x400 + a % 0x400
 }
@@ -415,7 +421,7 @@ mod testes {
     use super::teste::*;
     use super::*;
 
-    fn ate(ppu: &mut Ppu, cart: &dyn Mapper, linha: u16, ponto: u16) {
+    fn ate(ppu: &mut Ppu, cart: &mut dyn Mapper, linha: u16, ponto: u16) {
         while (ppu.linha, ppu.ponto) != (linha, ponto) {
             ppu.tick(cart);
         }
@@ -423,11 +429,11 @@ mod testes {
 
     #[test]
     fn vblank_liga_na_linha_241_e_a_leitura_apaga() {
-        let cart = cartucho();
+        let mut cart = cartucho();
         let mut ppu = Ppu::nova();
-        ate(&mut ppu, cart.as_ref(), 241, 1);
+        ate(&mut ppu, cart.as_mut(), 241, 1);
         assert_eq!(ppu.ler_registrador(2, cart.as_ref()) & 0x80, 0, "ainda não");
-        ppu.tick(cart.as_ref());
+        ppu.tick(cart.as_mut());
         assert!(ppu.quadro_pronto);
         assert_eq!(ppu.ler_registrador(2, cart.as_ref()) & 0x80, 0x80);
         assert_eq!(ppu.ler_registrador(2, cart.as_ref()) & 0x80, 0, "a leitura apagou");
@@ -435,9 +441,9 @@ mod testes {
 
     #[test]
     fn pre_render_apaga_o_vblank() {
-        let cart = cartucho();
+        let mut cart = cartucho();
         let mut ppu = Ppu::nova();
-        ate(&mut ppu, cart.as_ref(), 261, 2);
+        ate(&mut ppu, cart.as_mut(), 261, 2);
         assert_eq!(ppu.status & STATUS_VBLANK, 0);
     }
 
@@ -445,12 +451,12 @@ mod testes {
     fn nmi_so_com_o_bit_7_do_ctrl() {
         let mut cart = cartucho();
         let mut ppu = Ppu::nova();
-        ate(&mut ppu, cart.as_ref(), 242, 0);
+        ate(&mut ppu, cart.as_mut(), 242, 0);
         assert!(!ppu.nmi);
 
         let mut ppu = Ppu::nova();
         ppu.escrever_registrador(0, 0x80, cart.as_mut());
-        ate(&mut ppu, cart.as_ref(), 242, 0);
+        ate(&mut ppu, cart.as_mut(), 242, 0);
         assert!(ppu.nmi);
     }
 
@@ -458,21 +464,21 @@ mod testes {
     fn ligar_a_nmi_durante_o_vblank_dispara_na_hora() {
         let mut cart = cartucho();
         let mut ppu = Ppu::nova();
-        ate(&mut ppu, cart.as_ref(), 250, 0);
+        ate(&mut ppu, cart.as_mut(), 250, 0);
         ppu.escrever_registrador(0, 0x80, cart.as_mut());
         assert!(ppu.nmi);
     }
 
     #[test]
     fn um_quadro_tem_341_por_262_pontos() {
-        let cart = cartucho();
+        let mut cart = cartucho();
         let mut ppu = Ppu::nova();
-        ate(&mut ppu, cart.as_ref(), 241, 1);
+        ate(&mut ppu, cart.as_mut(), 241, 1);
         let mut pontos = 0;
-        ppu.tick(cart.as_ref());
+        ppu.tick(cart.as_mut());
         ppu.quadro_pronto = false;
         while !ppu.quadro_pronto {
-            ppu.tick(cart.as_ref());
+            ppu.tick(cart.as_mut());
             pontos += 1;
         }
         assert_eq!(pontos, 341 * 262);
@@ -483,12 +489,12 @@ mod testes {
         let mut cart = cartucho();
         let mut ppu = Ppu::nova();
         ppu.escrever_registrador(1, MASK_FUNDO, cart.as_mut());
-        ate(&mut ppu, cart.as_ref(), 241, 2);
+        ate(&mut ppu, cart.as_mut(), 241, 2);
         let mut pontos = 0;
         for _ in 0..2 {
             ppu.quadro_pronto = false;
             while !ppu.quadro_pronto {
-                ppu.tick(cart.as_ref());
+                ppu.tick(cart.as_mut());
                 pontos += 1;
             }
         }

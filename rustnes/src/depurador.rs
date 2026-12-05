@@ -70,6 +70,30 @@ pub fn salvar_bmp(caminho: &Path, pixels: &[u32], largura: usize, altura: usize)
     std::fs::write(caminho, b)
 }
 
+/// Grava amostras (-1 a 1) como WAV de 16 bits, mono: um cabeçalho de 44
+/// bytes e os números crus. Qualquer tocador abre.
+pub fn salvar_wav(caminho: &Path, amostras: &[f32], taxa: u32) -> io::Result<()> {
+    let bytes_de_som = amostras.len() as u32 * 2;
+    let mut b = Vec::with_capacity(44 + bytes_de_som as usize);
+    b.extend_from_slice(b"RIFF");
+    b.extend_from_slice(&(36 + bytes_de_som).to_le_bytes());
+    b.extend_from_slice(b"WAVEfmt ");
+    b.extend_from_slice(&16u32.to_le_bytes()); // tamanho deste bloco
+    b.extend_from_slice(&1u16.to_le_bytes()); //  PCM
+    b.extend_from_slice(&1u16.to_le_bytes()); //  1 canal
+    b.extend_from_slice(&taxa.to_le_bytes());
+    b.extend_from_slice(&(taxa * 2).to_le_bytes()); // bytes por segundo
+    b.extend_from_slice(&2u16.to_le_bytes()); //       bytes por amostra
+    b.extend_from_slice(&16u16.to_le_bytes()); //      bits por amostra
+    b.extend_from_slice(b"data");
+    b.extend_from_slice(&bytes_de_som.to_le_bytes());
+    for &a in amostras {
+        let v = (a.clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
+        b.extend_from_slice(&v.to_le_bytes());
+    }
+    std::fs::write(caminho, b)
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;

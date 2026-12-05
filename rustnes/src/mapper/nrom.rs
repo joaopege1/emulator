@@ -1,6 +1,6 @@
 //! Mapper 0, NROM: nenhum circuito. 16 ou 32 KB de PRG e 8 KB de CHR, fixos.
 
-use super::Mapper;
+use super::{Mapper, PrgRam};
 use crate::cartucho::{Cartucho, Espelhamento};
 
 pub struct Nrom {
@@ -9,7 +9,7 @@ pub struct Nrom {
     chr_ram: bool,
     /// 8 KB em $6000-$7FFF. O NROM de fábrica não tem; damos mesmo assim, como a
     /// maioria dos emuladores, porque é útil nos testes e nos nossos primeiros programas.
-    prg_ram: [u8; 0x2000],
+    ram: PrgRam,
     espelhamento: Espelhamento,
 }
 
@@ -19,7 +19,7 @@ impl Nrom {
             prg: cart.prg,
             chr: cart.chr,
             chr_ram: cart.chr_ram,
-            prg_ram: [0; 0x2000],
+            ram: PrgRam::nova(cart.bateria),
             espelhamento: cart.espelhamento,
         }
     }
@@ -28,7 +28,7 @@ impl Nrom {
 impl Mapper for Nrom {
     fn cpu_read(&self, addr: u16) -> u8 {
         match addr {
-            0x6000..=0x7FFF => self.prg_ram[(addr - 0x6000) as usize],
+            0x6000..=0x7FFF => self.ram.ler(addr),
             // Com 16 KB, o mesmo banco aparece em $8000 e em $C000: o resto da
             // divisão pelo tamanho faz o espelho. Com 32 KB, ele não muda nada.
             0x8000..=0xFFFF => self.prg[(addr - 0x8000) as usize % self.prg.len()],
@@ -38,7 +38,7 @@ impl Mapper for Nrom {
 
     fn cpu_write(&mut self, addr: u16, val: u8) {
         if let 0x6000..=0x7FFF = addr {
-            self.prg_ram[(addr - 0x6000) as usize] = val;
+            self.ram.escrever(addr, val);
         }
         // $8000-$FFFF é ROM: a escrita se perde.
     }
@@ -55,6 +55,14 @@ impl Mapper for Nrom {
 
     fn espelhamento(&self) -> Espelhamento {
         self.espelhamento
+    }
+
+    fn ram_salva(&self) -> Option<&[u8]> {
+        self.ram.salva()
+    }
+
+    fn carregar_ram(&mut self, dados: &[u8]) {
+        self.ram.carregar(dados);
     }
 }
 

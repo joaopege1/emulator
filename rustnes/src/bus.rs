@@ -27,6 +27,9 @@ pub struct Bus {
     pub cartucho: Box<dyn Mapper>,
     /// Uma DMA de sprites acabou de acontecer: o `Nes` cobra da CPU os ciclos parados.
     pub dma_pendente: bool,
+    /// Quantos ciclos da instrução atual já foram andados pelos acessos à memória.
+    /// O `Nes` completa o resto no fim da instrução e zera.
+    pub ciclos_feitos: u32,
 }
 
 impl Bus {
@@ -39,12 +42,22 @@ impl Bus {
             controle2: Controle::novo(),
             cartucho,
             dma_pendente: false,
+            ciclos_feitos: 0,
         }
+    }
+
+    /// Cada leitura ou escrita da CPU leva um ciclo. Os outros chips andam esse
+    /// ciclo antes do acesso, e então a CPU enxerga a PPU no ponto certo: um
+    /// LDA $2002 lê no seu 4º ciclo, como no chip, e não no começo da instrução.
+    fn ciclo_de_acesso(&mut self) {
+        self.tick(1);
+        self.ciclos_feitos += 1;
     }
 
     /// `&mut self` mesmo sendo leitura: ler um registrador muda o chip
     /// (ler $2002 apaga o vblank, ler $4016 avança o controle).
     pub fn read(&mut self, addr: u16) -> u8 {
+        self.ciclo_de_acesso();
         match addr {
             // Só 11 fios de endereço chegam à RAM. A máscara faz o mesmo:
             // $0800, $1000 e $1800 viram $0000.
@@ -62,6 +75,7 @@ impl Bus {
     }
 
     pub fn write(&mut self, addr: u16, val: u8) {
+        self.ciclo_de_acesso();
         match addr {
             0x0000..=0x1FFF => self.ram[(addr & 0x07FF) as usize] = val,
             0x2000..=0x3FFF => {
@@ -113,10 +127,11 @@ impl Bus {
     /// No NES NTSC a PPU anda 3 pontos a cada ciclo de CPU.
     pub fn tick(&mut self, ciclos: u32) {
         for _ in 0..ciclos * 3 {
-            self.ppu.tick(self.cartucho.as_ref());
+            self.ppu.tick(self.cartucho.as_mut());
         }
         for _ in 0..ciclos {
-            self.apu.tick();
+            self.cartucho.ciclo_de_cpu();
+            self.apu.tick(self.cartucho.as_ref());
         }
     }
 }

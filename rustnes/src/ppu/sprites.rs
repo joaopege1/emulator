@@ -169,11 +169,11 @@ mod testes {
         desenhar(&mut ppu, cart.as_mut(), TUDO, 0);
         // O quadro seguinte, olhando o status linha a linha.
         while (ppu.linha, ppu.ponto) != (1, 0) {
-            ppu.tick(cart.as_ref());
+            ppu.tick(cart.as_mut());
         }
         assert_eq!(ppu.status & STATUS_SPRITE0, 0, "linha 0: o sprite ainda não apareceu");
         while (ppu.linha, ppu.ponto) != (2, 0) {
-            ppu.tick(cart.as_ref());
+            ppu.tick(cart.as_mut());
         }
         assert_ne!(ppu.status & STATUS_SPRITE0, 0);
     }

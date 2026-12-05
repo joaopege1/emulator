@@ -25,6 +25,10 @@ pub enum Espelhamento {
     Horizontal,
     Vertical,
     QuatroTelas,
+    /// As 4 nametables mostram o mesmo 1 KB: o primeiro (A) ou o segundo (B).
+    /// Só o mapper escolhe isso (MMC1, AxROM); o cabeçalho não tem como dizer.
+    UmaTelaA,
+    UmaTelaB,
 }
 
 /// O conteúdo do arquivo, já separado. Quem dá vida a ele é o mapper.
@@ -135,6 +139,11 @@ impl Cartucho {
             2 => "UxROM",
             3 => "CNROM",
             4 => "MMC3",
+            7 => "AxROM",
+            11 => "Color Dreams",
+            66 => "GxROM",
+            71 => "Camerica",
+            79 => "NINA",
             _ => "desconhecido",
         }
     }
@@ -148,6 +157,7 @@ impl fmt::Display for Cartucho {
             Espelhamento::Horizontal => "horizontal",
             Espelhamento::Vertical => "vertical",
             Espelhamento::QuatroTelas => "quatro telas",
+            Espelhamento::UmaTelaA | Espelhamento::UmaTelaB => "uma tela",
         };
         write!(
             f,

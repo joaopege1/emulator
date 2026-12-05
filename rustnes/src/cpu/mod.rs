@@ -78,7 +78,6 @@ impl Cpu {
     }
 
     /// Interrupção comum (APU, MMC3). Ignorada se a flag I estiver ligada.
-    #[allow(dead_code)] // ninguém pede IRQ ainda: entra com o MMC3 e a APU
     pub fn irq(&mut self, bus: &mut Bus) -> u32 {
         if self.p & INTERRUPCAO != 0 {
             return 0;
@@ -151,14 +150,10 @@ impl Cpu {
             Cpx => self.comparar(self.x, bus.read(addr)),
             Cpy => self.comparar(self.y, bus.read(addr)),
             Inc => {
-                let v = bus.read(addr).wrapping_add(1);
-                bus.write(addr, v);
-                self.zn(v);
+                self.modificar(bus, op.modo, addr, Self::inc);
             }
             Dec => {
-                let v = bus.read(addr).wrapping_sub(1);
-                bus.write(addr, v);
-                self.zn(v);
+                self.modificar(bus, op.modo, addr, Self::dec);
             }
             Inx => {
                 self.x = self.x.wrapping_add(1);
@@ -259,13 +254,11 @@ impl Cpu {
             }
             Sax => bus.write(addr, self.a & self.x),
             Dcp => {
-                let v = bus.read(addr).wrapping_sub(1);
-                bus.write(addr, v);
+                let v = self.modificar(bus, op.modo, addr, |_, v| v.wrapping_sub(1));
                 self.comparar(self.a, v);
             }
             Isb => {
-                let v = bus.read(addr).wrapping_add(1);
-                bus.write(addr, v);
+                let v = self.modificar(bus, op.modo, addr, |_, v| v.wrapping_add(1));
                 self.adc(!v);
             }
             Slo => {
@@ -321,11 +314,28 @@ impl Cpu {
             self.a = f(self, v);
             self.a
         } else {
+            // Como no 6502: lê, grava o valor antigo de volta (uma escrita
+            // "fantasma") e só no ciclo seguinte grava o novo. Chips que reagem
+            // a escritas sentem as duas: o MMC1, por exemplo, aceita a primeira
+            // e ignora a segunda.
             let v = bus.read(addr);
+            bus.write(addr, v);
             let r = f(self, v);
             bus.write(addr, r);
             r
         }
+    }
+
+    fn inc(&mut self, v: u8) -> u8 {
+        let r = v.wrapping_add(1);
+        self.zn(r);
+        r
+    }
+
+    fn dec(&mut self, v: u8) -> u8 {
+        let r = v.wrapping_sub(1);
+        self.zn(r);
+        r
     }
 
     fn asl(&mut self, v: u8) -> u8 {

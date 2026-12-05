@@ -18,6 +18,7 @@ impl Nes {
         let mut bus = Bus::novo(mapper::criar(cart)?);
         let mut cpu = Cpu::nova();
         cpu.reset(&mut bus);
+        bus.ciclos_feitos = 0;
         Ok(Self { cpu, bus, rastrear: false })
     }
 
@@ -36,16 +37,32 @@ impl Nes {
             self.cpu.ciclos += parada as u64;
             ciclos += parada;
         }
-        self.bus.tick(ciclos);
+        self.completar(ciclos);
 
         // A PPU pediu NMI no começo do vblank: a CPU atende antes da próxima instrução.
         if self.bus.ppu.nmi {
             self.bus.ppu.nmi = false;
             let c = self.cpu.nmi(&mut self.bus);
-            self.bus.tick(c);
+            self.completar(c);
+            ciclos += c;
+        }
+
+        // A IRQ (do cartucho ou da APU) fica pedindo até o jogo confirmar; a
+        // CPU só atende quando a flag I está desligada.
+        if self.bus.cartucho.irq() || self.bus.apu.irq() {
+            let c = self.cpu.irq(&mut self.bus);
+            self.completar(c);
             ciclos += c;
         }
         ciclos
+    }
+
+    /// Cada acesso à memória já andou um ciclo (veja `Bus::read`). Aqui andam
+    /// os ciclos que sobraram: os internos da CPU, que não tocam no barramento.
+    fn completar(&mut self, ciclos: u32) {
+        let resto = ciclos.saturating_sub(self.bus.ciclos_feitos);
+        self.bus.tick(resto);
+        self.bus.ciclos_feitos = 0;
     }
 
     /// Roda até a PPU fechar um quadro: uns 29 781 ciclos de CPU, 1/60 de segundo.
@@ -105,6 +122,77 @@ mod testes {
             nes.quadro();
         }
         assert_eq!(nes.bus.espiar(0x10), 2);
+    }
+
+    #[test]
+    fn irq_do_mmc3_chega_na_linha_escolhida() {
+        use crate::cartucho::teste::ines;
+        let mut b = ines(2, 1, 0x40); // MMC3, 32 KB de PRG
+        let fixo = 16 + 3 * 0x2000; //    o último banco de 8 KB fica em $E000
+        let mut gravar = |addr: u16, bytes: &[u8]| {
+            let i = fixo + (addr - 0xE000) as usize;
+            b[i..i + bytes.len()].copy_from_slice(bytes);
+        };
+        #[rustfmt::skip]
+        gravar(0xE000, &[
+            0xA9, 0x40, 0x8D, 0x17, 0x40, // LDA #$40; STA $4017  desliga a IRQ da APU
+            0xA9, 0x80, 0x8D, 0x00, 0x20, // LDA #$80; STA $2000  liga a NMI
+            0xA9, 0x1E, 0x8D, 0x01, 0x20, // LDA #$1E; STA $2001  liga o desenho
+            0xA9, 20, 0x8D, 0x00, 0xC0,   // LDA #20;  STA $C000  latch: 20 linhas
+            0x58,                         // CLI
+            0x4C, 0x15, 0xE0,             // JMP $E015            espera para sempre
+        ]);
+        gravar(0xE100, &[0x8D, 0x01, 0xC0, 0x8D, 0x01, 0xE0, 0x40]); // NMI: recarrega, liga, RTI
+        gravar(0xE080, &[0x8D, 0x00, 0xE0, 0x40]); //                     IRQ: confirma e desliga, RTI
+        gravar(0xFFFA, &[0x00, 0xE1, 0x00, 0xE0, 0x80, 0xE0]); //         vetores NMI, RESET, IRQ
+
+        let mut nes = Nes::novo(Cartucho::de_bytes(&b).unwrap()).unwrap();
+        let mut linhas = vec![];
+        for _ in 0..200_000 {
+            nes.step();
+            if nes.cpu.pc == 0xE080 {
+                linhas.push(nes.bus.ppu.linha);
+            }
+        }
+        // O pré-render recarrega o contador com 20; ele zera ao fim da linha 19.
+        assert!(linhas.len() >= 3, "IRQs: {linhas:?}");
+        assert!(linhas.iter().all(|&l| l == 19), "IRQs nas linhas {linhas:?}");
+    }
+
+    #[test]
+    fn inc_na_rom_reseta_o_mmc1() {
+        use crate::cartucho::teste::ines;
+        let mut b = ines(8, 1, 0x10); // MMC1, 128 KB de PRG
+        for banco in 0..8 {
+            b[16 + banco * 0x4000] = banco as u8; // primeiro byte de cada banco = número dele
+        }
+        b[16] = 0xFF; // ...menos o do banco 0, que é o $FF que o INC vai ler
+        let ultimo = 16 + 7 * 0x4000; // o último banco fica fixo em $C000
+        #[rustfmt::skip]
+        let programa = [
+            0xA9, 0x00,             // LDA #0
+            0x8D, 0x00, 0xE0,       // STA $E000   um bit...
+            0x8D, 0x00, 0xE0,       // STA $E000   ...dois bits de lixo no deslocador
+            0xEE, 0x00, 0x80,       // INC $8000   lê $FF, grava $FF (reseta) e $00 (ignorada)
+            0xA9, 0x05,             // LDA #5      banco 5, um bit por escrita:
+            0x8D, 0x00, 0xE0, 0x4A, // STA $E000; LSR
+            0x8D, 0x00, 0xE0, 0x4A,
+            0x8D, 0x00, 0xE0, 0x4A,
+            0x8D, 0x00, 0xE0, 0x4A,
+            0x8D, 0x00, 0xE0,
+            0x4C, 0x22, 0xC0,       // JMP $C022
+        ];
+        b[ultimo..ultimo + programa.len()].copy_from_slice(&programa);
+        b[ultimo + 0x3FFC] = 0x00; // RESET → $C000
+        b[ultimo + 0x3FFD] = 0xC0;
+
+        let mut nes = Nes::novo(Cartucho::de_bytes(&b).unwrap()).unwrap();
+        for _ in 0..20 {
+            nes.step();
+        }
+        // Sem o reset, o lixo e o $00 do INC entrariam no registrador e o
+        // resultado seria o banco 0 (cujo primeiro byte é o $FF).
+        assert_eq!(nes.bus.espiar(0x8000), 5, "o banco 5 tem que estar em $8000");
     }
 
     #[test]
