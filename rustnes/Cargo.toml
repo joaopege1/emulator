@@ -1,0 +1,15 @@
+[package]
+name = "rustnes"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+minifb = "0.27"   # janela + framebuffer + teclado
+# cpal entra no passo 9 (som): o minifb não toca áudio.
+
+# Sem isto, o emulador roda lento demais em modo debug.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

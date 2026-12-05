@@ -1,0 +1,6 @@
+/target
+# ROMs e saves ficam fora do git: as nossas são geradas, as dos outros não são nossas.
+*.nes
+*.sav
+# Baixado por testes/baixar-nestest.sh
+/testes/nestest/
