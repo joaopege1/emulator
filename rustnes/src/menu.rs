@@ -4,6 +4,7 @@
 
 use crate::desenho::Quadro;
 use crate::entrada::{Acao, Entrada};
+use crate::idioma::t;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Opcao {
@@ -87,18 +88,19 @@ impl Menu {
     pub fn desenhar(&self, q: &mut Quadro, e: i32, volume: f32, zerado: bool) {
         q.escurecer(0, 0, q.largura as i32, q.altura as i32, 0.45);
 
+        let t = t();
         let linhas: Vec<String> = self
             .opcoes
             .iter()
             .map(|o| match o {
-                Opcao::Continuar => "Continuar".to_string(),
-                Opcao::Volume => format!("Volume  {}", barra_de_volume(volume)),
-                Opcao::Zerado if zerado => "Desmarcar zerado".to_string(),
-                Opcao::Zerado => "Zerei! (para o tempo)".to_string(),
-                Opcao::Configuracoes => "Configurações".to_string(),
-                Opcao::Reiniciar => "Reiniciar o jogo".to_string(),
-                Opcao::Biblioteca => "Voltar às fitas".to_string(),
-                Opcao::Sair => "Sair do rustnes".to_string(),
+                Opcao::Continuar => t.continuar.to_string(),
+                Opcao::Volume => format!("{}  {}", t.volume, barra_de_volume(volume)),
+                Opcao::Zerado if zerado => t.desmarcar_zerado.to_string(),
+                Opcao::Zerado => t.zerei.to_string(),
+                Opcao::Configuracoes => t.configuracoes.to_string(),
+                Opcao::Reiniciar => t.reiniciar.to_string(),
+                Opcao::Biblioteca => t.voltar_as_fitas.to_string(),
+                Opcao::Sair => t.sair.to_string(),
             })
             .collect();
 
@@ -110,7 +112,7 @@ impl Menu {
 
         q.retangulo(x, y, l, a, 0x101030);
         q.moldura(x, y, l, a, e, 0xF0F0F0);
-        q.texto_centrado(x + l / 2, y + 6 * e, "PAUSA", 0xFFD040, e);
+        q.texto_centrado(x + l / 2, y + 6 * e, t.pausa, 0xFFD040, e);
 
         for (i, texto) in linhas.iter().enumerate() {
             let ly = y + (20 + i as i32 * 12) * e;

@@ -5,6 +5,7 @@
 //! O token do RetroAchievements fica num arquivo à parte
 //! (~/.rustnes/retroachievements.txt), que só o dono pode ler.
 
+use crate::idioma::Idioma;
 use crate::pastas;
 use std::path::PathBuf;
 
@@ -22,6 +23,7 @@ pub struct Config {
     pub ra_ligado: bool,
     /// O último usuário que entrou: já vem preenchido no login.
     pub ra_usuario: String,
+    pub idioma: Idioma,
 }
 
 impl Default for Config {
@@ -35,6 +37,7 @@ impl Default for Config {
             tela_cheia: false,
             ra_ligado: true,
             ra_usuario: String::new(),
+            idioma: Idioma::Portugues,
         }
     }
 }
@@ -47,6 +50,9 @@ impl Config {
     pub fn carregar() -> Self {
         let mut c = Self::default();
         let Ok(texto) = std::fs::read_to_string(pastas::config()) else {
+            // Primeira vez: o idioma do macOS. (Quem já tinha config e não
+            // tem a linha do idioma continua em português, como sempre foi.)
+            c.idioma = Idioma::do_sistema().unwrap_or_default();
             return c;
         };
         for linha in texto.lines() {
@@ -64,6 +70,7 @@ impl Config {
                 "tela_cheia" => c.tela_cheia = sim(valor),
                 "ra_ligado" => c.ra_ligado = sim(valor),
                 "ra_usuario" => c.ra_usuario = valor.to_string(),
+                "idioma" => c.idioma = Idioma::do_codigo(valor).unwrap_or(c.idioma),
                 _ => {}
             }
         }
@@ -77,6 +84,8 @@ impl Config {
             "# Preferências do rustnes. Dá para mudar pela tela de Configurações\n\
              # (P no jogo ou nas fitas) ou editar aqui com o rustnes fechado.\n\
              \n\
+             # pt, en ou es\n\
+             idioma = {}\n\
              volume = {:.2}\n\
              pasta_roms = {}\n\
              perfis_controle = {}\n\
@@ -89,6 +98,7 @@ impl Config {
              # RetroAchievements (modo softcore). O token fica em retroachievements.txt.\n\
              ra_ligado = {}\n\
              ra_usuario = {}\n",
+            self.idioma.codigo(),
             self.volume,
             self.pasta_roms.display(),
             self.perfis_controle.display(),

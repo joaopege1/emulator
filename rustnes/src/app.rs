@@ -2,8 +2,9 @@
 //! de pausa, o volume, os avisos e o RetroAchievements. Tudo num laço de 60
 //! quadros por segundo.
 
-use crate::audio::Som;
+use crate::audio::{self, Som};
 use crate::avisos::{self, Avisos};
+use crate::catalogo::Catalogo;
 use crate::config::Config;
 use crate::configuracoes::{Configuracoes, EstadoRa, Pedido};
 use crate::depurador;
@@ -11,9 +12,11 @@ use crate::desenho::{Quadro, encurtar, largura_do_texto};
 use crate::entrada::{Acao, Entrada, Leitor};
 use crate::gamepad::Gamepads;
 use crate::hub::{Escolha, Hub};
+use crate::idioma::{self, t};
 use crate::janela;
 use crate::menu::{self, Menu, Resultado};
 use crate::nes::Nes;
+use crate::notificacoes::Notificacoes;
 use crate::ppu::{ALTURA, LARGURA};
 use crate::ra::{self, Evento, RetroConquistas};
 use crate::sessao::Sessao;
@@ -66,11 +69,14 @@ struct App {
     rastrear: bool,
     tela: Tela,
     hub: Option<Hub>,
+    /// O que o RetroAchievements sabe das fitas (None com ele desligado).
+    catalogo: Option<Catalogo>,
     menu: Option<Menu>,
     configuracoes: Option<Configuracoes>,
     ra_estado: EstadoRa,
     digitado: Rc<RefCell<String>>,
     avisos: Avisos,
+    notificacoes: Notificacoes,
     ver_tiles: bool,
     buffer_jogo: Vec<u32>,
     buffer_hub: Vec<u32>,
@@ -122,6 +128,8 @@ pub fn rodar(op: Opcoes) -> Result<(), Box<dyn Error>> {
         ra_estado: EstadoRa::default(),
         digitado,
         avisos: Avisos::default(),
+        catalogo: None,
+        notificacoes: Notificacoes::default(),
         ver_tiles: false,
         buffer_jogo: vec![0; l * a],
         buffer_hub: vec![0; l * ESCALA * a * ESCALA],
@@ -180,8 +188,16 @@ impl App {
                 if passos != 0 {
                     self.config.volume = menu::mudar_volume(self.config.volume, passos);
                     self.aplicar_volume();
-                    self.avisos.trocar(format!("VOLUME {}", menu::barra_de_volume(self.config.volume)));
+                    let barra = menu::barra_de_volume(self.config.volume);
+                    self.avisos.trocar(format!("{} {barra}", t().volume.to_uppercase()));
                 }
+            }
+
+            // Cada notificação de conquista toca o som no quadro em que aparece.
+            if self.notificacoes.atualizar(Instant::now())
+                && let Some(som) = &self.som
+            {
+                som.tocar_efeito(&audio::som_de_conquista(som.taxa));
             }
 
             let continuar = match self.tela {
@@ -246,13 +262,20 @@ impl App {
         match pedido {
             Pedido::Nada => {}
             Pedido::Fechar => self.configuracoes = None,
+            Pedido::MudarIdioma(passos) => {
+                let novo = idioma::atual().proximo(passos);
+                idioma::definir(novo);
+                self.config.idioma = novo;
+            }
             Pedido::AlternarTelaCheia => janela::alternar_tela_cheia(self.janela.get_window_handle()),
             Pedido::AlternarConquistas => {
                 self.config.ra_ligado = !self.config.ra_ligado;
                 self.ra = None;
                 self.ra_estado = EstadoRa::default();
+                self.catalogo = None;
                 if self.config.ra_ligado {
                     self.ligar_ra();
+                    self.ligar_catalogo();
                 }
             }
             Pedido::Entrar { usuario, senha } => {
@@ -271,13 +294,20 @@ impl App {
                 }
                 self.ra = None;
                 self.ra_estado = EstadoRa::default();
-                self.avisos.enfileirar("SAIU DA CONTA DO RETROACHIEVEMENTS", 2.5, avisos::BRANCO);
+                if let Some(c) = &self.catalogo {
+                    c.recarregar_progresso(); // sem token: as fitas voltam a só "TEM RA"
+                }
+                self.avisos.enfileirar(t().aviso_saiu_da_conta, 2.5, avisos::BRANCO);
             }
         }
     }
 
     fn ir_para_o_hub(&mut self, selecionar: Option<PathBuf>) {
         if let Some(ra) = &mut self.ra {
+            // O que você desbloqueou nesta partida já aparece na fita.
+            if let (Some(c), Some(jogo), Some((feitas, total))) = (&self.catalogo, ra.jogo_id(), ra.progresso()) {
+                c.anotar(jogo, feitas, total);
+            }
             ra.descarregar_jogo();
         }
         let hub = self.hub.get_or_insert_with(|| Hub::abrir(&self.config.pasta_roms));
@@ -287,6 +317,17 @@ impl App {
         hub.pausar_capas(false);
         self.tela = Tela::Hub;
         self.janela.set_title("rustnes");
+        self.ligar_catalogo();
+    }
+
+    /// Com o RetroAchievements ligado, começa a descobrir quais fitas têm conquistas.
+    fn ligar_catalogo(&mut self) {
+        if self.config.ra_ligado
+            && self.catalogo.is_none()
+            && let Some(hub) = &self.hub
+        {
+            self.catalogo = Some(Catalogo::abrir(hub.jogos.iter().map(|j| j.rom.clone()).collect()));
+        }
     }
 
     fn abrir_jogo(&mut self, rom: PathBuf) {
@@ -303,7 +344,7 @@ impl App {
                 self.tela = Tela::Jogo(Box::new(sessao));
             }
             Err(e) => {
-                self.avisos.enfileirar(format!("NÃO ABRIU: {e}"), 3.0, avisos::VERMELHO);
+                self.avisos.enfileirar((t().aviso_nao_abriu)(&e.to_string()), 3.0, avisos::VERMELHO);
                 self.ir_para_o_hub(Some(rom));
             }
         }
@@ -324,43 +365,58 @@ impl App {
                         self.config.ra_usuario = usuario;
                     }
                     self.ra_estado = EstadoRa { conta: ra.conta(), entrando: false, erro: None };
-                    self.avisos.enfileirar(format!("RETROACHIEVEMENTS: OLÁ, {nome}"), 2.5, avisos::BRANCO);
+                    // Um login novo (pelas Configurações): as fitas passam a
+                    // mostrar o progresso desta conta.
+                    if let Some(c) = &self.catalogo
+                        && c.sem_conta()
+                    {
+                        c.recarregar_progresso();
+                    }
+                    self.avisos.enfileirar((t().aviso_ola)(&nome), 2.5, avisos::BRANCO);
                 }
                 Evento::Entrou(Err(e)) => {
                     eprintln!("RetroAchievements: {e}");
                     self.ra_estado = EstadoRa { conta: None, entrando: false, erro: Some(e) };
-                    self.avisos.enfileirar("RA: NÃO ENTROU (VEJA AS CONFIGURAÇÕES)", 3.0, avisos::VERMELHO);
+                    self.avisos.enfileirar(t().aviso_ra_nao_entrou, 3.0, avisos::VERMELHO);
                 }
                 Evento::JogoCarregado(Ok(_)) => {
                     let texto = match ra.progresso() {
-                        Some((feitas, total)) => format!("RA: {feitas} DE {total} CONQUISTAS"),
-                        None => "RA: ESTE JOGO NÃO TEM CONQUISTAS".to_string(),
+                        Some((feitas, total)) => (t().aviso_ra_progresso)(feitas, total),
+                        None => t().aviso_ra_sem_conquistas.to_string(),
                     };
                     self.avisos.enfileirar(texto, 3.0, avisos::BRANCO);
                 }
                 Evento::JogoCarregado(Err(e)) => {
                     eprintln!("RetroAchievements: {e}");
                     // A ROM não bate com nenhuma conhecida: danificada, hack ou tradução.
-                    self.avisos.enfileirar("RA: ROM NÃO RECONHECIDA", 3.0, avisos::VERMELHO);
+                    self.avisos.enfileirar(t().aviso_rom_nao_reconhecida, 3.0, avisos::VERMELHO);
                 }
                 Evento::Conquista { titulo, descricao, pontos, vitoria } => {
                     println!("conquista: {titulo} ({pontos} pontos): {descricao}");
                     self.ra_estado.conta = ra.conta(); // os pontos mudaram
-                    self.avisos.enfileirar(format!("CONQUISTA! {titulo} +{pontos}"), 4.0, avisos::OURO);
+                    self.notificacoes.conquista(&titulo, &descricao, pontos);
                     if vitoria
                         && let Tela::Jogo(sessao) = &mut self.tela
                         && !sessao.tempo.zerado
                     {
                         sessao.tempo.zerado = true;
                         let _ = sessao.salvar();
-                        let texto = format!("ZERADO EM {}!", sessao.tempo.texto());
+                        let texto = (t().aviso_zerado_em)(&sessao.tempo.texto());
                         self.avisos.enfileirar(texto, 5.0, avisos::OURO);
                     }
                 }
                 Evento::Maestria => {
-                    self.avisos.enfileirar("MAESTRIA! TODAS AS CONQUISTAS", 5.0, avisos::OURO);
+                    let jogo = if let Tela::Jogo(s) = &self.tela { s.nome.clone() } else { String::new() };
+                    self.notificacoes.maestria(&jogo);
                 }
-                Evento::Aviso(texto) => self.avisos.enfileirar(texto, 3.0, avisos::BRANCO),
+                Evento::Conexao(c) => {
+                    let texto = match c {
+                        ra::Conexao::ErroDoServidor => t().aviso_erro_do_servidor,
+                        ra::Conexao::Desconectado => t().aviso_desconectado,
+                        ra::Conexao::Reconectado => t().aviso_reconectado,
+                    };
+                    self.avisos.enfileirar(texto, 3.0, avisos::BRANCO);
+                }
             }
         }
     }
@@ -398,7 +454,7 @@ impl App {
         let (l, a) = (LARGURA * ESCALA, (BARRA + ALTURA - 2 * self.corte) * ESCALA);
         let mut q = Quadro::novo(&mut self.buffer_hub, l, a);
         if let Some(hub) = &mut self.hub {
-            hub.desenhar(&mut q, &controles);
+            hub.desenhar(&mut q, &controles, self.catalogo.as_ref());
         }
         if let Some(c) = &self.configuracoes {
             c.desenhar(&mut q, 3, self.config.volume, tela_cheia, self.config.ra_ligado, &self.ra_estado);
@@ -406,6 +462,7 @@ impl App {
             m.desenhar(&mut q, 3, self.config.volume, false);
         }
         self.avisos.desenhar(&mut q, 3);
+        self.notificacoes.desenhar(&mut q, 3, 0);
         let _ = self.janela.update_with_buffer(&self.buffer_hub, l, a);
         true
     }
@@ -437,9 +494,9 @@ impl App {
                     sessao.tempo.zerado = !sessao.tempo.zerado;
                     let _ = sessao.salvar();
                     let texto = if sessao.tempo.zerado {
-                        format!("ZERADO EM {}!", sessao.tempo.texto())
+                        (t().aviso_zerado_em)(&sessao.tempo.texto())
                     } else {
-                        "O TEMPO VOLTOU A CORRER".to_string()
+                        t().aviso_tempo_voltou.to_string()
                     };
                     self.menu = None;
                     self.avisos.enfileirar(texto, 3.0, avisos::OURO);
@@ -482,7 +539,7 @@ impl App {
                 let _ = sessao.tempo.salvar();
                 let rom = sessao.rom.clone();
                 self.ir_para_o_hub(Some(rom));
-                self.avisos.enfileirar("O JOGO TRAVOU. A ROM PODE ESTAR DANIFICADA", 4.0, avisos::VERMELHO);
+                self.avisos.enfileirar(t().aviso_travou, 4.0, avisos::VERMELHO);
                 return true;
             }
             if let Some(ra) = &mut self.ra {
@@ -514,6 +571,7 @@ impl App {
             menu,
             self.config.volume,
             &mut self.avisos,
+            &self.notificacoes,
         );
         if let Some(c) = &self.configuracoes {
             let mut q = Quadro::novo(&mut self.buffer_jogo, l, a);
@@ -525,7 +583,7 @@ impl App {
 }
 
 /// Monta o que aparece com um jogo aberto: a barra do tempo, a tela do NES
-/// sem o overscan e, por cima, o menu e os avisos. Devolve (largura, altura).
+/// sem o overscan e, por cima, o menu, os avisos e as notificações de conquista. Devolve (largura, altura).
 /// O modo de captura sem janela usa a mesma função.
 #[allow(clippy::too_many_arguments)]
 pub fn compor_jogo(
@@ -538,6 +596,7 @@ pub fn compor_jogo(
     menu: Option<&Menu>,
     volume: f32,
     avisos: &mut Avisos,
+    notificacoes: &Notificacoes,
 ) -> (usize, usize) {
     let (l, a) = (LARGURA, BARRA + ALTURA - 2 * corte);
     buffer.resize(l * a, 0);
@@ -548,15 +607,21 @@ pub fn compor_jogo(
         m.desenhar(&mut q, 1, volume, tempo.zerado);
     }
     avisos.desenhar(&mut q, 1);
+    notificacoes.desenhar(&mut q, 1, BARRA as i32);
     (l, a)
 }
 
 /// Monta o hub sem janela, para conferir: espera as capas das fitas visíveis.
-pub fn capturar_hub(arquivo: &std::path::Path, cursor: usize) -> Result<(), Box<dyn Error>> {
+/// `cursor`: a posição da fita escolhida, ou o começo do nome do jogo.
+pub fn capturar_hub(arquivo: &std::path::Path, cursor: &str) -> Result<(), Box<dyn Error>> {
     calar_panicos_das_capas();
     let config = Config::carregar();
     let mut hub = Hub::abrir(&config.pasta_roms);
-    if let Some(j) = hub.jogos.get(cursor) {
+    let posicao = cursor.parse().ok().or_else(|| {
+        let nome = cursor.to_lowercase();
+        hub.jogos.iter().position(|j| j.nome.to_lowercase().starts_with(&nome))
+    });
+    if let Some(j) = posicao.and_then(|i| hub.jogos.get(i)) {
         let rom = j.rom.clone();
         hub.selecionar(&rom);
     }
@@ -566,8 +631,13 @@ pub fn capturar_hub(arquivo: &std::path::Path, cursor: usize) -> Result<(), Box<
     while !hub.capas_visiveis_prontas() && inicio.elapsed() < Duration::from_secs(90) {
         std::thread::sleep(Duration::from_millis(100));
     }
+    // Com o RA ligado, espera também o catálogo das conquistas.
+    let catalogo = config.ra_ligado.then(|| Catalogo::abrir(hub.jogos.iter().map(|j| j.rom.clone()).collect()));
+    while catalogo.as_ref().is_some_and(|c| !c.pronto()) && inicio.elapsed() < Duration::from_secs(90) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
     let mut q = Quadro::novo(&mut buffer, l, a);
-    hub.desenhar(&mut q, &[]);
+    hub.desenhar(&mut q, &[], catalogo.as_ref());
     depurador::salvar_bmp(arquivo, &buffer, l, a)?;
     Ok(())
 }
@@ -591,7 +661,7 @@ fn tocar(som: &Som, nes: &mut Nes) {
 fn desenhar_barra(q: &mut Quadro, nome: &str, tempo: &TempoDeJogo, conquistas: Option<(u32, u32)>) {
     q.retangulo(0, 0, q.largura as i32, BARRA as i32, 0x0C0C16);
     q.retangulo(0, BARRA as i32 - 1, q.largura as i32, 1, 0x2C2C48);
-    let (rotulo, cor) = if tempo.zerado { ("ZERADO", 0xFFD040) } else { ("TEMPO", 0x80E0A0) };
+    let (rotulo, cor) = if tempo.zerado { (t().zerado, 0xFFD040) } else { (t().tempo, 0x80E0A0) };
     let usado = q.texto(4, 2, &format!("{rotulo} {}", tempo.texto()), cor, 1);
     let (direita, cor) = match conquistas {
         Some((feitas, total)) => (format!("RA {feitas}/{total}"), 0xFFD040),

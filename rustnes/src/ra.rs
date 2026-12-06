@@ -163,6 +163,9 @@ mod ffi {
         pub fn rc_client_unload_game(c: *mut rc_client_t);
         pub fn rc_client_do_frame(c: *mut rc_client_t);
         pub fn rc_client_idle(c: *mut rc_client_t);
+        // Marcada como antiga no rcheevos, mas é o mesmo hash do
+        // rc_client_begin_identify_and_load_game, sem precisar de um cliente.
+        pub fn rc_hash_generate_from_buffer(hash: *mut c_char, console: u32, dados: *const u8, tamanho: usize) -> c_int;
     }
 }
 
@@ -173,7 +176,16 @@ pub enum Evento {
     JogoCarregado(Result<String, String>),
     Conquista { titulo: String, descricao: String, pontos: u32, vitoria: bool },
     Maestria,
-    Aviso(String),
+    Conexao(Conexao),
+}
+
+/// O que aconteceu com a conexão ao servidor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Conexao {
+    ErroDoServidor,
+    /// Caiu: as conquistas ficam guardadas e vão quando voltar.
+    Desconectado,
+    Reconectado,
 }
 
 // Estado compartilhado com as funções que o C chama. Um cliente por processo.
@@ -238,7 +250,7 @@ extern "C" fn chamar_servidor(
 
 /// Uma chamada HTTP pelo curl do macOS. O corpo (que pode ter a senha) vai
 /// pela entrada padrão, nunca pela linha de comando.
-fn http(url: &str, corpo: Option<&str>, tipo: &str) -> (c_int, Vec<u8>) {
+pub fn http(url: &str, corpo: Option<&str>, tipo: &str) -> (c_int, Vec<u8>) {
     let agente = USER_AGENT.get().map(String::as_str).unwrap_or("rustnes/0.1");
     let mut cmd = Command::new("curl");
     cmd.args(["-sS", "--max-time", "30", "-A", agente, "-w", "\n%{http_code}"]);
@@ -295,15 +307,25 @@ extern "C" fn ao_evento(e: *const ffi::rc_client_event_t, _c: *mut ffi::rc_clien
             });
         }
         ffi::EVENTO_MAESTRIA => publicar(Evento::Maestria),
-        ffi::EVENTO_ERRO_DO_SERVIDOR => publicar(Evento::Aviso("RA: ERRO NO SERVIDOR".into())),
-        ffi::EVENTO_DESCONECTADO => publicar(Evento::Aviso("RA: SEM CONEXÃO, CONQUISTA PENDENTE".into())),
-        ffi::EVENTO_RECONECTADO => publicar(Evento::Aviso("RA: CONECTADO DE NOVO".into())),
+        ffi::EVENTO_ERRO_DO_SERVIDOR => publicar(Evento::Conexao(Conexao::ErroDoServidor)),
+        ffi::EVENTO_DESCONECTADO => publicar(Evento::Conexao(Conexao::Desconectado)),
+        ffi::EVENTO_RECONECTADO => publicar(Evento::Conexao(Conexao::Reconectado)),
         _ => {}
     }
 }
 
 extern "C" fn ao_log(msg: *const c_char, _c: *const ffi::rc_client_t) {
     eprintln!("rcheevos: {}", texto(msg));
+}
+
+/// O hash que o RetroAchievements usa para reconhecer uma ROM de NES: o MD5
+/// do conteúdo, sem o cabeçalho iNES.
+pub fn hash_da_rom(dados: &[u8]) -> Option<String> {
+    let mut hash = [0 as c_char; 33];
+    let ok = unsafe {
+        ffi::rc_hash_generate_from_buffer(hash.as_mut_ptr(), ffi::RC_CONSOLE_NINTENDO, dados.as_ptr(), dados.len())
+    };
+    (ok != 0).then(|| texto(hash.as_ptr()))
 }
 
 pub struct RetroConquistas {
@@ -425,6 +447,15 @@ impl RetroConquistas {
         eventos
     }
 
+    /// O número do jogo carregado no RetroAchievements.
+    pub fn jogo_id(&self) -> Option<u32> {
+        if unsafe { ffi::rc_client_is_game_loaded(self.cliente) } == 0 {
+            return None;
+        }
+        let g = unsafe { ffi::rc_client_get_game_info(self.cliente) };
+        (!g.is_null()).then(|| unsafe { (*g).id })
+    }
+
     /// (desbloqueadas, total) do jogo carregado.
     pub fn progresso(&self) -> Option<(u32, u32)> {
         if unsafe { ffi::rc_client_is_game_loaded(self.cliente) } == 0 {
@@ -491,6 +522,16 @@ mod testes {
         assert_eq!(std::mem::offset_of!(ffi::rc_client_achievement_t, unlock_time), 64);
         assert_eq!(std::mem::offset_of!(ffi::rc_client_achievement_t, tipo), 84);
         assert_eq!(std::mem::offset_of!(ffi::rc_client_achievement_t, badge_url), 88);
+    }
+
+    #[test]
+    fn hash_da_rom_ignora_o_cabecalho() {
+        // O MD5 destes 16 KB, calculado à parte com o hashlib do Python.
+        let corpo: Vec<u8> = (0..=255u8).cycle().take(16384).collect();
+        let mut rom = b"NES\x1a\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00".to_vec();
+        rom.extend(&corpo);
+        assert_eq!(hash_da_rom(&rom).as_deref(), Some("3df67097cee5e4cea36e0f941c134ffc"));
+        assert_eq!(hash_da_rom(&rom), hash_da_rom(&corpo), "com ou sem cabeçalho, o mesmo jogo");
     }
 
     #[test]

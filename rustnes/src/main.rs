@@ -6,6 +6,7 @@
 //! --info       só imprime o cabeçalho do cartucho e sai
 //! --rastrear   imprime cada instrução antes de executar (é muita coisa:
 //!              redirecione para um arquivo, `> rastro.txt`)
+//! --idioma pt|en|es      o idioma das telas (o padrão é o das Configurações)
 //! --sem-corte  mostra as 240 linhas, inclusive as 8 de cima e de baixo que a TV escondia
 //! --sem-som    não abre a saída de áudio
 //!
@@ -17,13 +18,15 @@
 //! --gravar-som som.wav    grava o som gerado num WAV
 //! --tiles                 captura as pattern tables em vez do jogo
 //! --com-barra, --com-menu, --aviso "texto"   desenha a barra, o menu ou um aviso
-//! --capturar-hub arquivo.bmp [--cursor N]     desenha o hub das fitas
+//! --notificacao "Título|Descrição|pontos"     desenha a notificação de conquista
+//! --capturar-hub arquivo.bmp [--cursor N|nome] desenha o hub das fitas
 //! --testar-controle       registra por 20 s os botões dos controles USB, com os tempos
 //!
 //! RetroAchievements (modo softcore), também pelo terminal:
 //! --ra-login   pede usuário e senha e guarda só o token
 //! --ra-sair    apaga o token guardado
 //! ROM --ra-testar   entra com o token guardado, carrega a ROM e conta o que o RA respondeu
+//! --ouvir-conquista  toca o som de conquista
 //! --com-configuracoes      com --capturar, desenha a tela de configurações
 //!
 //! Teclas: setas, X = A, Z = B, Enter = Start, Shift direito = Select,
@@ -45,6 +48,7 @@ mod audio;
 mod avisos;
 mod bus;
 mod cartucho;
+mod catalogo;
 mod config;
 mod configuracoes;
 mod controle;
@@ -54,10 +58,12 @@ mod desenho;
 mod entrada;
 mod gamepad;
 mod hub;
+mod idioma;
 mod janela;
 mod mapper;
 mod menu;
 mod nes;
+mod notificacoes;
 mod pastas;
 mod ppu;
 mod ra;
@@ -95,6 +101,9 @@ fn rodar() -> Result<(), Box<dyn std::error::Error>> {
         println!("Gravei {arquivo}");
         return Ok(());
     }
+    // O idioma das telas: o das Configurações, ou --idioma pt|en|es.
+    let idioma = valor(&args, "--idioma").and_then(idioma::Idioma::do_codigo);
+    idioma::definir(idioma.unwrap_or_else(|| config::Config::carregar().idioma));
     let rom = args.first().filter(|a| !a.starts_with("--")).map(PathBuf::from);
     let corte = if tem(&args, "--sem-corte") { 0 } else { CORTE };
 
@@ -108,6 +117,12 @@ fn rodar() -> Result<(), Box<dyn std::error::Error>> {
         let rom = rom.ok_or("uso: rustnes ROM --ra-testar")?;
         return testar_retroachievements(&rom);
     }
+    if tem(&args, "--ouvir-conquista") {
+        let som = audio::Som::abrir(config::Config::carregar().volume)?;
+        som.tocar_efeito(&audio::som_de_conquista(som.taxa));
+        std::thread::sleep(std::time::Duration::from_millis(1200));
+        return Ok(());
+    }
     if tem(&args, "--ra-sair") {
         ra::esquecer_credenciais()?;
         println!("Credenciais do RetroAchievements apagadas.");
@@ -115,8 +130,7 @@ fn rodar() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     if let Some(arquivo) = valor(&args, "--capturar-hub") {
-        let cursor = valor(&args, "--cursor").map(str::parse).transpose()?.unwrap_or(0);
-        app::capturar_hub(Path::new(arquivo), cursor)?;
+        app::capturar_hub(Path::new(arquivo), valor(&args, "--cursor").unwrap_or("0"))?;
         println!("Gravei {arquivo}");
         return Ok(());
     }
@@ -363,13 +377,26 @@ fn capturar(
     } else {
         nes.tela()
     };
-    if tem(args, "--com-barra") || tem(args, "--com-menu") || tem(args, "--com-configuracoes") {
+    let com_algo = ["--com-barra", "--com-menu", "--com-configuracoes", "--notificacao"];
+    if com_algo.iter().any(|a| tem(args, a)) {
         // Como aparece na janela: a barra do tempo em cima e, se pedido, o menu.
         let menu = tem(args, "--com-menu").then(menu::Menu::do_jogo);
         let tempo = tempo::TempoDeJogo::carregar(&pastas::tempo(rom));
         let mut avisos = avisos::Avisos::default();
         if let Some(t) = valor(args, "--aviso") {
             avisos.enfileirar(t, 3.0, avisos::OURO);
+        }
+        // --notificacao "Título|Descrição|pontos": a notificação já inteira na tela.
+        let mut notificacoes = notificacoes::Notificacoes::default();
+        if let Some(t) = valor(args, "--notificacao") {
+            let mut partes = t.splitn(3, '|');
+            let titulo = partes.next().unwrap_or_default();
+            let descricao = partes.next().unwrap_or_default();
+            let pontos = partes.next().and_then(|p| p.parse().ok()).unwrap_or(0);
+            notificacoes.conquista(titulo, descricao, pontos);
+            let t0 = std::time::Instant::now();
+            notificacoes.atualizar(t0);
+            notificacoes.atualizar(t0 + std::time::Duration::from_secs(1));
         }
         // --conquistas 3/25 simula o progresso do RetroAchievements na barra.
         let conquistas = valor(args, "--conquistas").and_then(|t| {
@@ -388,6 +415,7 @@ fn capturar(
             menu.as_ref(),
             config.volume,
             &mut avisos,
+            &notificacoes,
         );
         if tem(args, "--com-configuracoes") {
             let c = configuracoes::Configuracoes::nova(&config.ra_usuario);

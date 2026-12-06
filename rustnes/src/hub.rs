@@ -1,11 +1,15 @@
 //! O hub: as fitas de todos os jogos da pasta, num carrossel. A etiqueta de
 //! cada fita é a tela de título do próprio jogo, que o emulador tira sozinho
 //! numa thread de fundo (rodando o jogo sem janela) e guarda em ~/.rustnes/capas.
+//! Com o RetroAchievements ligado, as fitas com conquistas ganham um selo de
+//! troféu, e a escolhida mostra quantas você já tem.
 
 use crate::cartucho::Cartucho;
+use crate::catalogo::{Catalogo, Situacao};
 use crate::depurador;
-use crate::desenho::{Quadro, encurtar, escurecer};
+use crate::desenho::{Quadro, TROFEU, encurtar, escurecer, largura_do_texto};
 use crate::entrada::{Acao, Entrada};
+use crate::idioma::t;
 use crate::mapper;
 use crate::nes::Nes;
 use crate::pastas;
@@ -187,7 +191,8 @@ impl Hub {
         }
     }
 
-    pub fn desenhar(&mut self, q: &mut Quadro, controles: &[String]) {
+    /// `ra`: o catálogo do RetroAchievements (None com ele desligado).
+    pub fn desenhar(&mut self, q: &mut Quadro, controles: &[String], ra: Option<&Catalogo>) {
         self.cuidar_das_capas();
         self.posicao += (self.cursor as f32 - self.posicao) * 0.25;
 
@@ -200,17 +205,17 @@ impl Hub {
         let l = q.largura as i32;
 
         q.texto_com_sombra(32, 22, "RUSTNES", 0xE84848, 4);
-        let contagem = format!("{} FITAS", self.jogos.len());
+        let contagem = (t().fitas)(self.jogos.len());
         q.texto_com_sombra(l - 32 - crate::desenho::largura_do_texto(&contagem, 2), 30, &contagem, 0xC8C8D8, 2);
         let linha_controles = if controles.is_empty() {
-            "CONTROLE: TECLADO".to_string()
+            t().controle_teclado.to_string()
         } else {
             controles.iter().enumerate().map(|(i, n)| format!("P{}: {}", i + 1, n)).collect::<Vec<_>>().join("  ")
         };
         q.texto(32, 64, &encurtar(&linha_controles.to_uppercase(), 44), 0x8890B0, 2);
 
         if self.jogos.is_empty() {
-            q.texto_centrado(l / 2, 300, "NENHUM JOGO NA PASTA", 0xFFFFFF, 3);
+            q.texto_centrado(l / 2, 300, t().nenhum_jogo, 0xFFFFFF, 3);
             q.texto_centrado(l / 2, 340, &encurtar(&self.pasta.display().to_string(), 44), 0x9090A0, 2);
             return;
         }
@@ -232,25 +237,29 @@ impl Hub {
             let afastamento = if d.abs() <= 1.0 { d * 235.0 } else { d.signum() * (235.0 + (d.abs() - 1.0) * 150.0) };
             let brilho = 1.0 - 0.55 * perto;
             let capa = self.capas.get(&self.jogos[i].rom);
-            fita(q, l / 2 + afastamento as i32, centro_y, escala, brilho, capa, &self.jogos[i].nome);
+            let selo = ra.map_or(Selo::Nenhum, |c| selo(c.situacao(&self.jogos[i].rom)));
+            fita(q, l / 2 + afastamento as i32, centro_y, escala, brilho, capa, &self.jogos[i].nome, selo);
         }
 
         // As informações da fita escolhida.
         let jogo = &self.jogos[self.cursor];
         q.texto_centrado(l / 2, 506, &encurtar(&jogo.nome, 30), 0xFFFFFF, 3);
         let (texto_tempo, cor) = if jogo.tempo.zerado {
-            (format!("ZERADO EM {}", jogo.tempo.texto()), 0xFFD040)
+            ((t().zerado_em)(&jogo.tempo.texto()), 0xFFD040)
         } else if jogo.tempo.quadros == 0 {
-            ("NUNCA JOGADO".to_string(), 0x9090A0)
+            (t().nunca_jogado.to_string(), 0x9090A0)
         } else {
-            (format!("TEMPO {}", jogo.tempo.texto()), 0x80E0A0)
+            (format!("{} {}", t().tempo, jogo.tempo.texto()), 0x80E0A0)
         };
         q.texto_centrado(l / 2, 546, &texto_tempo, cor, 2);
-        let detalhe = format!("{} DE {}  ·  MAPPER {}", self.cursor + 1, self.jogos.len(), jogo.mapper);
-        q.texto_centrado(l / 2, 574, &detalhe, 0x7078A0, 2);
+        if let Some(c) = ra {
+            linha_do_ra(q, l / 2, 572, c.situacao(&jogo.rom));
+        }
+        let detalhe = format!("{}  ·  MAPPER {}", (t().posicao)(self.cursor + 1, self.jogos.len()), jogo.mapper);
+        q.texto_centrado(l / 2, 600, &detalhe, 0x7078A0, 2);
 
-        q.texto_centrado(l / 2, 632, "< > ESCOLHER   ^ v LETRA   ENTER/A JOGAR", 0xA8A8C0, 2);
-        q.texto_centrado(l / 2, 660, "P MENU E CONFIGURAÇÕES   F TELA CHEIA", 0xA8A8C0, 2);
+        q.texto_centrado(l / 2, 632, t().ajuda_fitas, 0xA8A8C0, 2);
+        q.texto_centrado(l / 2, 660, t().ajuda_menu, 0xA8A8C0, 2);
     }
 }
 
@@ -276,14 +285,66 @@ pub fn icone(lado: usize) -> Vec<u32> {
         q.retangulo(0, y as i32, lado as i32, 1, cor);
     }
     let escala = lado as f32 * 0.62 / 370.0;
-    fita(&mut q, lado as i32 / 2, lado as i32 / 2, escala, 1.0, Some(&Capa::Pronta(etiqueta)), "");
+    fita(&mut q, lado as i32 / 2, lado as i32 / 2, escala, 1.0, Some(&Capa::Pronta(etiqueta)), "", Selo::Nenhum);
     px
+}
+
+/// O selo de troféu colado na fita.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Selo {
+    Nenhum,
+    /// Tem conquistas, e você ainda não pegou nenhuma.
+    Tem,
+    Comecou,
+    Completo,
+}
+
+fn selo(s: Situacao) -> Selo {
+    match s {
+        Situacao::Conquistas { feitas, total } if feitas >= total => Selo::Completo,
+        Situacao::Conquistas { feitas: 0, .. } => Selo::Tem,
+        Situacao::Conquistas { .. } => Selo::Comecou,
+        _ => Selo::Nenhum,
+    }
+}
+
+/// A linha do RetroAchievements embaixo do nome da fita escolhida: com
+/// conquistas, o troféu, "3/25 CONQUISTAS" e uma barra de progresso.
+fn linha_do_ra(q: &mut Quadro, centro_x: i32, y: i32, s: Situacao) {
+    let (feitas, total) = match s {
+        Situacao::Conquistas { feitas, total } => (feitas, total),
+        outra => {
+            let (texto, cor) = match outra {
+                Situacao::Reconhecida => (t().ra_entre_na_conta, 0xC8B060),
+                Situacao::SemConquistas => (t().ra_sem_conquistas, 0x9090A0),
+                Situacao::NaoReconhecida => (t().ra_nao_reconhecida, 0xC07070),
+                Situacao::SemConexao => (t().ra_sem_conexao, 0x7078A0),
+                _ => (t().ra_carregando, 0x7078A0),
+            };
+            q.texto_centrado(centro_x, y, texto, cor, 2);
+            return;
+        }
+    };
+    let completo = feitas >= total;
+    let texto = if completo { (t().ra_todas)(total) } else { (t().ra_progresso)(feitas, total) };
+    let (barra_l, barra_a) = (140, 12);
+    let largura = 16 + 10 + largura_do_texto(&texto, 2) + 14 + barra_l;
+    let x = centro_x - largura / 2;
+    q.bitmap(x, y, &TROFEU, 0xFFD040, 2);
+    let x = x + 26;
+    let x = x + q.texto_com_sombra(x, y, &texto, if completo { 0xFFD040 } else { 0xF0E0A0 }, 2) + 14;
+    let by = y + 2;
+    q.retangulo(x, by, barra_l, barra_a, 0x24243C);
+    let cheio = (barra_l - 4) * feitas.min(total) as i32 / total.max(1) as i32;
+    q.retangulo(x + 2, by + 2, cheio, barra_a - 4, 0xFFD040);
+    q.moldura(x, by, barra_l, barra_a, 1, 0x8888A8);
 }
 
 /// Uma fita genérica, desenhada à mão: corpo cinza, ranhuras embaixo e a
 /// etiqueta com a tela do jogo. Em escala 1, a etiqueta tem o tamanho real
 /// da tela do NES (256×224).
-fn fita(q: &mut Quadro, cx: i32, cy: i32, escala: f32, brilho: f32, capa: Option<&Capa>, nome: &str) {
+#[allow(clippy::too_many_arguments)]
+fn fita(q: &mut Quadro, cx: i32, cy: i32, escala: f32, brilho: f32, capa: Option<&Capa>, nome: &str, selo: Selo) {
     let s = |v: f32| (v * escala) as i32;
     let (w, h) = (s(304.0), s(370.0));
     let (x, y) = (cx - w / 2, cy - h / 2);
@@ -303,7 +364,7 @@ fn fita(q: &mut Quadro, cx: i32, cy: i32, escala: f32, brilho: f32, capa: Option
         Some(Capa::Falhou) => {
             q.retangulo(lx, ly, ll, la, cor(0x501818));
             let e = if escala > 0.8 { 2 } else { 1 };
-            q.texto_centrado(cx, ly + la / 2 - 8 * e, "ROM DANIFICADA?", cor(0xFFB0B0), e);
+            q.texto_centrado(cx, ly + la / 2 - 8 * e, t().rom_danificada, cor(0xFFB0B0), e);
         }
         None => {
             q.retangulo(lx, ly, ll, la, cor(0x18183A));
@@ -314,6 +375,20 @@ fn fita(q: &mut Quadro, cx: i32, cy: i32, escala: f32, brilho: f32, capa: Option
     // Ranhuras de segurar, embaixo da etiqueta.
     for k in 0..5 {
         q.retangulo(x + s(34.0), y + s(278.0 + k as f32 * 15.0), w - s(68.0), s(5.0), cor(0x78787E));
+    }
+    // O selo de troféu, colado no canto de baixo, por cima das ranhuras.
+    if selo != Selo::Nenhum {
+        let lado = s(60.0);
+        let (sx, sy) = (x + w - lado - s(14.0), y + h - lado - s(10.0));
+        let (fundo, borda, trofeu) = match selo {
+            Selo::Tem => (0x1C1C3C, 0xFFD040, 0xFFD040),
+            Selo::Comecou => (0xFFD040, 0x6A4A10, 0x3A2A10),
+            _ => (0xFFD040, 0xFFFFFF, 0x3A2A10), // completo: borda branca
+        };
+        q.retangulo(sx, sy, lado, lado, cor(fundo));
+        q.moldura(sx, sy, lado, lado, s(4.0).max(1), cor(borda));
+        let e = (lado * 5 / 8 / 8).max(1);
+        q.bitmap(sx + (lado - 8 * e) / 2, sy + (lado - 8 * e) / 2, &TROFEU, cor(trofeu), e);
     }
     q.moldura(x, y, w, h, s(3.0).max(1), cor(0x505058));
 }
@@ -400,4 +475,20 @@ fn cores_distintas(px: &[u32]) -> usize {
         vistas.insert(p);
     }
     vistas.len()
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn selo_da_fita_segue_o_progresso() {
+        let c = |feitas, total| Situacao::Conquistas { feitas, total };
+        assert_eq!(selo(c(0, 25)), Selo::Tem);
+        assert_eq!(selo(c(1, 25)), Selo::Comecou);
+        assert_eq!(selo(c(25, 25)), Selo::Completo);
+        for sem in [Situacao::NaoReconhecida, Situacao::SemConquistas, Situacao::Reconhecida, Situacao::Carregando] {
+            assert_eq!(selo(sem), Selo::Nenhum, "{sem:?}: só fita com conquistas ganha selo");
+        }
+    }
 }

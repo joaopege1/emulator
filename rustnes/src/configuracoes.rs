@@ -1,12 +1,13 @@
-//! A tela de Configurações: volume, tela cheia e o RetroAchievements (ligar
-//! ou desligar, entrar com usuário e senha, sair da conta).
+//! A tela de Configurações: volume, idioma, tela cheia e o RetroAchievements
+//! (ligar ou desligar, entrar com usuário e senha, sair da conta).
 //!
 //! Nos campos de texto, é só digitar: o cursor parado num campo faz as letras
 //! virarem texto (veja `digitando`). A senha não é guardada: só serve para
 //! pedir o token ao servidor, e some daqui assim que o pedido sai.
 
-use crate::desenho::{Quadro, encurtar};
+use crate::desenho::{Quadro, encurtar, quebrar};
 use crate::entrada::{Acao, Entrada};
+use crate::idioma::{self, t};
 use crate::menu;
 
 /// O que a tela precisa saber do RetroAchievements para se desenhar.
@@ -21,6 +22,7 @@ pub struct EstadoRa {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Linha {
     Volume,
+    Idioma,
     TelaCheia,
     Conquistas,
     Usuario,
@@ -35,6 +37,8 @@ enum Linha {
 pub enum Pedido {
     Nada,
     Fechar,
+    /// ← volta um idioma; → e Enter vão para o próximo.
+    MudarIdioma(i32),
     AlternarTelaCheia,
     AlternarConquistas,
     Entrar { usuario: String, senha: String },
@@ -56,7 +60,7 @@ impl Configuracoes {
 
     fn linhas(ra_ligado: bool, ra: &EstadoRa) -> Vec<Linha> {
         use Linha::*;
-        let mut v = vec![Volume, TelaCheia, Conquistas];
+        let mut v = vec![Volume, Idioma, TelaCheia, Conquistas];
         if ra_ligado {
             if ra.conta.is_some() {
                 v.extend([Conta, SairDaConta]);
@@ -107,6 +111,9 @@ impl Configuracoes {
                 let passos = entrada.tem(Acao::Direita) as i32 - entrada.tem(Acao::Esquerda) as i32;
                 *volume = menu::mudar_volume(*volume, passos);
             }
+            Linha::Idioma if ok || lado => {
+                return Pedido::MudarIdioma(if entrada.tem(Acao::Esquerda) { -1 } else { 1 });
+            }
             Linha::TelaCheia if ok || lado => return Pedido::AlternarTelaCheia,
             Linha::Conquistas if ok || lado => return Pedido::AlternarConquistas,
             Linha::Usuario => {
@@ -145,23 +152,24 @@ impl Configuracoes {
         let linhas = Self::linhas(ra_ligado, ra);
         let cursor = self.cursor.min(linhas.len() - 1);
 
+        let t = t();
         let mut info: Vec<(String, u32)> = Vec::new();
         if ra_ligado {
-            info.push(("Modo softcore. O hardcore".into(), 0x8890B0));
-            info.push(("exige emulador aprovado.".into(), 0x8890B0));
+            for l in quebrar(t.softcore, largura_texto + 1) {
+                info.push((l, 0x8890B0));
+            }
             if ra.entrando {
-                info.push(("Entrando...".into(), 0xFFD040));
+                info.push((t.entrando.into(), 0xFFD040));
             } else if let Some(erro) = &ra.erro {
                 for l in quebrar(erro, largura_texto).into_iter().take(3) {
                     info.push((l, 0xFF8080));
                 }
             }
         }
-        let dica = if self.digitando(ra_ligado, ra) {
-            "Digite no teclado. Enter segue."
-        } else {
-            "Enter escolhe, Esc volta."
-        };
+        let dica = if self.digitando(ra_ligado, ra) { t.dica_digitando } else { t.dica };
+        // Usuário e senha alinhados; o campo fica com o que sobra da linha.
+        let rotulo = t.usuario.chars().count().max(t.senha.chars().count());
+        let largura_campo = largura_texto.saturating_sub(rotulo + 3).max(4);
 
         let l = colunas * 8 * e;
         let a = (30 + (linhas.len() as i32 + 1) * 12 + info.len() as i32 * 10 + 16) * e;
@@ -169,7 +177,7 @@ impl Configuracoes {
         let y = ((q.altura as i32 - a) / 2).max(0);
         q.retangulo(x, y, l, a, 0x101030);
         q.moldura(x, y, l, a, e, 0xF0F0F0);
-        q.texto_centrado(x + l / 2, y + 6 * e, "CONFIGURAÇÕES", 0xFFD040, e);
+        q.texto_centrado(x + l / 2, y + 6 * e, t.titulo_configuracoes, 0xFFD040, e);
 
         let mut ly = y + 22 * e;
         for (i, linha) in linhas.iter().enumerate() {
@@ -184,20 +192,21 @@ impl Configuracoes {
                 q.texto(x + 6 * e, ly, ">", 0xFFFFFF, e);
             }
             let texto = match linha {
-                Linha::Volume => format!("Volume {}", menu::barra_de_volume(volume)),
-                Linha::TelaCheia => format!("Tela cheia   {}", if tela_cheia { "SIM" } else { "NÃO" }),
-                Linha::Conquistas => {
-                    format!("Conquistas   {}", if ra_ligado { "LIGADAS" } else { "DESLIGADAS" })
+                Linha::Volume => format!("{} {}", t.volume, menu::barra_de_volume(volume)),
+                Linha::Idioma => format!("{}   < {} >", t.idioma, idioma::atual().nome()),
+                Linha::TelaCheia => format!("{}   {}", t.tela_cheia, if tela_cheia { t.sim } else { t.nao }),
+                Linha::Conquistas => format!("{}   {}", t.conquistas, if ra_ligado { t.ligadas } else { t.desligadas }),
+                Linha::Usuario => {
+                    format!("{:<rotulo$} {}", t.usuario, campo(&self.usuario, escolhido, false, largura_campo))
                 }
-                Linha::Usuario => format!("Usuário {}", campo(&self.usuario, escolhido, false, 14)),
-                Linha::Senha => format!("Senha   {}", campo(&self.senha, escolhido, true, 14)),
-                Linha::Entrar => if ra.entrando { "Entrando..." } else { "Entrar" }.to_string(),
+                Linha::Senha => format!("{:<rotulo$} {}", t.senha, campo(&self.senha, escolhido, true, largura_campo)),
+                Linha::Entrar => if ra.entrando { t.entrando } else { t.entrar }.to_string(),
                 Linha::Conta => match &ra.conta {
-                    Some((nome, pontos)) => format!("Conta {nome} ({pontos} pts)"),
+                    Some((nome, pontos)) => (t.conta)(nome, *pontos),
                     None => String::new(),
                 },
-                Linha::SairDaConta => "Sair da conta".to_string(),
-                Linha::Voltar => "Voltar".to_string(),
+                Linha::SairDaConta => t.sair_da_conta.to_string(),
+                Linha::Voltar => t.voltar.to_string(),
             };
             let cor = if escolhido { 0xFFFFFF } else { 0xB0B0C0 };
             q.texto(x + 18 * e, ly, &encurtar(&texto, largura_texto), cor, e);
@@ -234,25 +243,6 @@ fn campo(valor: &str, foco: bool, segredo: bool, largura: usize) -> String {
     let n = visivel.chars().count();
     let fim: String = visivel.chars().skip(n.saturating_sub(largura)).collect();
     format!("[{fim:<largura$}]")
-}
-
-/// Quebra o texto em linhas de até `largura` caracteres, nas palavras.
-fn quebrar(texto: &str, largura: usize) -> Vec<String> {
-    let mut linhas = Vec::new();
-    let mut atual = String::new();
-    for palavra in texto.split_whitespace() {
-        if !atual.is_empty() && atual.chars().count() + 1 + palavra.chars().count() > largura {
-            linhas.push(std::mem::take(&mut atual));
-        }
-        if !atual.is_empty() {
-            atual.push(' ');
-        }
-        atual.push_str(palavra);
-    }
-    if !atual.is_empty() {
-        linhas.push(atual);
-    }
-    linhas
 }
 
 #[cfg(test)]
@@ -296,6 +286,17 @@ mod testes {
     fn conquistas_desligadas_escondem_o_login() {
         let linhas = Configuracoes::linhas(false, &EstadoRa::default());
         assert!(!linhas.contains(&Linha::Usuario));
+    }
+
+    #[test]
+    fn idioma_anda_para_os_dois_lados() {
+        let ra = EstadoRa::default();
+        let mut c = Configuracoes::nova("");
+        let mut v = 0.5;
+        ir_para(&mut c, Linha::Idioma, &ra);
+        assert_eq!(c.atualizar(&entrada(&[Acao::Confirmar]), "", false, &mut v, true, &ra), Pedido::MudarIdioma(1));
+        assert_eq!(c.atualizar(&entrada(&[Acao::Direita]), "", false, &mut v, true, &ra), Pedido::MudarIdioma(1));
+        assert_eq!(c.atualizar(&entrada(&[Acao::Esquerda]), "", false, &mut v, true, &ra), Pedido::MudarIdioma(-1));
     }
 
     #[test]

@@ -5,6 +5,7 @@
 //!   ~/.rustnes/saves/<jogo>.sav    a RAM com bateria
 //!   ~/.rustnes/saves/<jogo>.tempo  o tempo de jogo
 //!   ~/.rustnes/capas/<jogo>.bmp    a tela de título, para o rótulo da fita
+//!   ~/.rustnes/ra/                 o que o RetroAchievements sabe das fitas
 
 use std::path::{Path, PathBuf};
 
@@ -24,6 +25,11 @@ fn arquivo(pasta: &str, rom: &Path, extensao: &str) -> PathBuf {
     let mut nome = rom.file_stem().unwrap_or_default().to_os_string();
     nome.push(extensao);
     base().join(pasta).join(nome)
+}
+
+/// O que o RetroAchievements respondeu, guardado para o hub abrir já sabendo.
+pub fn ra() -> PathBuf {
+    base().join("ra")
 }
 
 pub fn save(rom: &Path) -> PathBuf {
