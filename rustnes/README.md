@@ -6,7 +6,7 @@
 
 Cartridge shelf · play timer · native RetroAchievements · USB gamepads · English, português, español
 
-<img src="docs/img/fitas.png" alt="The rustnes cartridge shelf, with Metroid selected and 1 of 25 achievements" width="640">
+<img src="docs/img/shelf.png" alt="The rustnes cartridge shelf, with Metroid selected and 1 of 25 achievements" width="640">
 
 **[English](#english)** · **[Português](#português)**
 
@@ -86,19 +86,19 @@ Cartridge shelf · play timer · native RetroAchievements · USB gamepads · Eng
 
 <table>
 <tr>
-<td width="50%"><img src="docs/img/conquista.png" alt="Metroid with the Ballin' achievement pop-up"></td>
-<td width="50%"><img src="docs/img/configuracoes-en.png" alt="The settings screen in English"></td>
+<td width="50%"><img src="docs/img/achievement.png" alt="Metroid with the Ballin' achievement pop-up"></td>
+<td width="50%"><img src="docs/img/settings.png" alt="The settings screen in English"></td>
 </tr>
 <tr>
 <td align="center">An achievement just popped: pop-up, jingle and <code>RA 1/25</code> on the bar.</td>
 <td align="center">Settings: volume, language, full screen and your RetroAchievements account.</td>
 </tr>
 <tr>
-<td width="50%"><img src="docs/img/pausa-es.png" alt="The pause menu in Spanish, over Castlevania"></td>
-<td width="50%"><img src="docs/img/colecao.png" alt="Twelve games with different mappers running on rustnes"></td>
+<td width="50%"><img src="docs/img/pause.png" alt="The pause menu over Castlevania"></td>
+<td width="50%"><img src="docs/img/collection.png" alt="Twelve games with different mappers running on rustnes"></td>
 </tr>
 <tr>
-<td align="center">The pause menu, here in Spanish.</td>
+<td align="center">The pause menu. The whole UI also speaks Portuguese and Spanish.</td>
 <td align="center">MMC1, MMC3, UxROM, NROM… rustnes captured every one of these labels itself.</td>
 </tr>
 </table>
@@ -327,19 +327,19 @@ Nintendo.
 
 <table>
 <tr>
-<td width="50%"><img src="docs/img/conquista.png" alt="Metroid com a notificação de conquista Ballin'"></td>
-<td width="50%"><img src="docs/img/configuracoes-en.png" alt="A tela de configurações em inglês"></td>
+<td width="50%"><img src="docs/img/achievement.png" alt="Metroid com a notificação de conquista Ballin'"></td>
+<td width="50%"><img src="docs/img/settings.png" alt="A tela de configurações em inglês"></td>
 </tr>
 <tr>
 <td align="center">Uma conquista acabou de sair: notificação, som e <code>RA 1/25</code> na barra.</td>
 <td align="center">Configurações: volume, idioma, tela cheia e a conta do RetroAchievements.</td>
 </tr>
 <tr>
-<td width="50%"><img src="docs/img/pausa-es.png" alt="O menu de pausa em espanhol, sobre Castlevania"></td>
-<td width="50%"><img src="docs/img/colecao.png" alt="Doze jogos de mappers diferentes rodando no rustnes"></td>
+<td width="50%"><img src="docs/img/pause.png" alt="O menu de pausa sobre Castlevania"></td>
+<td width="50%"><img src="docs/img/collection.png" alt="Doze jogos de mappers diferentes rodando no rustnes"></td>
 </tr>
 <tr>
-<td align="center">O menu de pausa, aqui em espanhol.</td>
+<td align="center">O menu de pausa. As fotos estão em inglês, mas a tela inteira também fala português e espanhol.</td>
 <td align="center">MMC1, MMC3, UxROM, NROM… Todas essas etiquetas foram tiradas pelo próprio rustnes.</td>
 </tr>
 </table>

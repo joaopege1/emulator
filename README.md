@@ -4,7 +4,7 @@
 
 Two Nintendo consoles rebuilt in Rust, line by line, with the code and its comments in Portuguese.
 
-<a href="rustnes/"><img src="rustnes/docs/img/fitas.png" alt="The rustnes cartridge shelf" width="560"></a>
+<a href="rustnes/"><img src="rustnes/docs/img/shelf.png" alt="The rustnes cartridge shelf" width="560"></a>
 
 **[English](#english)** · **[Português](#português)**
 
