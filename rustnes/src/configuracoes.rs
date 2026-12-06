@@ -234,7 +234,7 @@ fn editar(campo: &mut String, texto: &str, apagar: bool) {
     }
 }
 
-/// "[joaopege_     ]": o fim do texto, com o cursor quando em foco.
+/// "[jogador1_     ]": o fim do texto, com o cursor quando em foco.
 fn campo(valor: &str, foco: bool, segredo: bool, largura: usize) -> String {
     let mut visivel: String = if segredo { "*".repeat(valor.chars().count()) } else { valor.to_string() };
     if foco {

@@ -403,9 +403,9 @@ mod testes {
             (t.posicao)(368, 450),
             (t.ra_progresso)(12, 631),
             (t.ra_todas)(631),
-            (t.conta)("joaopege", 1234),
+            (t.conta)("jogador1", 1234),
             (t.aviso_nao_abriu)("x"),
-            (t.aviso_ola)("joaopege"),
+            (t.aviso_ola)("jogador1"),
             (t.aviso_ra_progresso)(12, 631),
             (t.aviso_zerado_em)("12:34:56"),
         ]);
@@ -434,7 +434,7 @@ mod testes {
                 t.aviso_rom_nao_reconhecida, t.aviso_tempo_voltou, t.aviso_travou, t.aviso_erro_do_servidor,
                 t.aviso_desconectado, t.aviso_reconectado,
             ];
-            for a in avisos.iter().map(|a| a.to_string()).chain([(t.aviso_ra_progresso)(12, 40), (t.aviso_ola)("joaopege")]) {
+            for a in avisos.iter().map(|a| a.to_string()).chain([(t.aviso_ra_progresso)(12, 40), (t.aviso_ola)("jogador1")]) {
                 assert!(a.chars().count() <= 28, "{i:?}: aviso comprido demais: {a}");
             }
             // O menu de pausa: a caixa tem o texto mais 4 colunas, e a tela 32.
