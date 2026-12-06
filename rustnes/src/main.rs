@@ -1,82 +1,79 @@
 //! rustnes: um emulador de NES.
 //!
-//! uso: cargo run -- jogo.nes [--info] [--rastrear] [--tiles] [--capturar arquivo.bmp]
+//! uso: cargo run                     abre o hub com as fitas da pasta de ROMs
+//!      cargo run -- jogo.nes [opções]  abre direto um jogo
 //!
-//! --info      só imprime o cabeçalho do cartucho e sai
-//! --rastrear  imprime cada instrução antes de executar (é muita coisa:
-//!             redirecione para um arquivo, `> rastro.txt`)
-//! --tiles     abre direto na visão das pattern tables
-//! --capturar  sem abrir janela: roda 1 segundo, grava a visão num BMP e sai
-//! --quadros   com --capturar, quantos quadros rodar antes (padrão 60 = 1 s)
-//! --roteiro   com --capturar, botões a apertar antes: "START*5,-*60,A+DIREITA*10"
-//! --filme     com --capturar, grava também todos os quadros em RGB cru (240 linhas)
-//! --sem-corte mostra as 240 linhas, inclusive as 8 de cima e de baixo que a TV escondia
-//! --sem-som   não abre a saída de áudio
-//! --gravar-som com --capturar, grava o som gerado num WAV
+//! --info       só imprime o cabeçalho do cartucho e sai
+//! --rastrear   imprime cada instrução antes de executar (é muita coisa:
+//!              redirecione para um arquivo, `> rastro.txt`)
+//! --sem-corte  mostra as 240 linhas, inclusive as 8 de cima e de baixo que a TV escondia
+//! --sem-som    não abre a saída de áudio
+//!
+//! Sem janela, para depurar:
+//! --capturar arquivo.bmp  roda 1 segundo, grava a tela num BMP e sai
+//! --quadros N             com --capturar, quantos quadros rodar (padrão 60 = 1 s)
+//! --roteiro "START*5,-*60,A+DIREITA*10"  botões a apertar antes da captura
+//! --filme arquivo.raw     grava também todos os quadros em RGB cru (240 linhas)
+//! --gravar-som som.wav    grava o som gerado num WAV
+//! --tiles                 captura as pattern tables em vez do jogo
+//! --com-barra, --com-menu, --aviso "texto"   desenha a barra, o menu ou um aviso
+//! --capturar-hub arquivo.bmp [--cursor N]     desenha o hub das fitas
+//! --testar-controle       registra por 20 s os botões dos controles USB, com os tempos
+//!
+//! RetroAchievements (modo softcore), também pelo terminal:
+//! --ra-login   pede usuário e senha e guarda só o token
+//! --ra-sair    apaga o token guardado
+//! ROM --ra-testar   entra com o token guardado, carrega a ROM e conta o que o RA respondeu
+//! --com-configuracoes      com --capturar, desenha a tela de configurações
 //!
 //! Teclas: setas, X = A, Z = B, Enter = Start, Shift direito = Select,
-//! Tab troca a visão (jogo ou tiles), Esc sai.
+//! P = menu de pausa (volume, zerei, configurações, voltar às fitas),
+//! menos e igual = volume, F = tela cheia, Tab = ver os tiles do jogo,
+//! Esc = menu (no hub, sai).
+//! Controle USB (universalgamepad): como o NES; L e R = volume;
+//! Start+Select = menu (nas fitas, o Select sozinho já abre o menu).
+//! A janela pode ser redimensionada à vontade: a imagem acompanha sem distorcer.
 //!
-//! Jogos com bateria guardam o save em ~/.rustnes/saves/ ao fechar a janela.
+//! Configurações (P → Configurações): volume, tela cheia e o RetroAchievements
+//! (ligar/desligar, entrar com usuário e senha, sair da conta).
+//! As preferências ficam em ~/.rustnes/config.txt, e os saves, o tempo de
+//! jogo e as capas das fitas, em ~/.rustnes/.
 
 mod apu;
+mod app;
 mod audio;
+mod avisos;
 mod bus;
 mod cartucho;
+mod config;
+mod configuracoes;
 mod controle;
 mod cpu;
 mod depurador;
+mod desenho;
+mod entrada;
+mod gamepad;
+mod hub;
+mod janela;
 mod mapper;
+mod menu;
 mod nes;
+mod pastas;
 mod ppu;
+mod ra;
+mod sessao;
+mod tempo;
 
 use cartucho::Cartucho;
-use minifb::{Key, KeyRepeat, Window, WindowOptions};
 use nes::Nes;
 use ppu::{ALTURA, LARGURA};
 use std::path::{Path, PathBuf};
-
-const ESCALA: usize = 3;
 
 /// As TVs da época escondiam umas 8 linhas em cima e 8 embaixo (o *overscan*),
 /// e os jogos contavam com isso. O Final Fantasy, por exemplo, escreve ali a
 /// fileira nova do mapa enquanto rola. Como os emuladores fazem no NTSC,
 /// mostramos 256×224; `--sem-corte` mostra as 240 linhas que a PPU gera.
 const CORTE: usize = 8;
-
-const TECLAS: [(Key, u8); 8] = [
-    (Key::X, controle::A),
-    (Key::Z, controle::B),
-    (Key::RightShift, controle::SELECT),
-    (Key::Enter, controle::START),
-    (Key::Up, controle::CIMA),
-    (Key::Down, controle::BAIXO),
-    (Key::Left, controle::ESQUERDA),
-    (Key::Right, controle::DIREITA),
-];
-
-/// O que a janela mostra. Tab passa para a próxima.
-#[derive(Clone, Copy)]
-enum Visao {
-    Jogo,
-    Tiles,
-}
-
-impl Visao {
-    fn proxima(self) -> Self {
-        match self {
-            Visao::Jogo => Visao::Tiles,
-            Visao::Tiles => Visao::Jogo,
-        }
-    }
-
-    fn titulo(self) -> &'static str {
-        match self {
-            Visao::Jogo => "rustnes",
-            Visao::Tiles => "rustnes · pattern tables (Tab volta ao jogo)",
-        }
-    }
-}
 
 fn main() {
     // Se `main` devolvesse o Result direto, o Rust imprimiria o erro no formato
@@ -88,150 +85,322 @@ fn main() {
 }
 
 fn rodar() -> Result<(), Box<dyn std::error::Error>> {
-    let mut args = std::env::args().skip(1);
-    let caminho = args.next().ok_or(
-        "uso: cargo run -- <jogo.nes> [--info] [--rastrear] [--tiles] [--capturar arquivo.bmp]",
-    )?;
-    let opcoes: Vec<String> = args.collect();
-    let tem = |opcao: &str| opcoes.iter().any(|a| a == opcao);
-    let valor = |opcao: &str| {
-        let i = opcoes.iter().position(|a| a == opcao)?;
-        opcoes.get(i + 1)
-    };
+    // Versões antigas do macOS passam "-psn_0_1234" para apps abertos pelo
+    // Finder; não é uma ROM.
+    let args: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with("-psn")).collect();
 
-    let cart = Cartucho::abrir(Path::new(&caminho))?;
-    println!("{cart}");
-    if tem("--info") {
+    if let Some(arquivo) = valor(&args, "--gerar-icone") {
+        let lado = 1024;
+        depurador::salvar_bmp(Path::new(arquivo), &hub::icone(lado), lado, lado)?;
+        println!("Gravei {arquivo}");
+        return Ok(());
+    }
+    let rom = args.first().filter(|a| !a.starts_with("--")).map(PathBuf::from);
+    let corte = if tem(&args, "--sem-corte") { 0 } else { CORTE };
+
+    if tem(&args, "--testar-controle") {
+        return testar_controle();
+    }
+    if tem(&args, "--ra-login") {
+        return entrar_no_retroachievements();
+    }
+    if tem(&args, "--ra-testar") {
+        let rom = rom.ok_or("uso: rustnes ROM --ra-testar")?;
+        return testar_retroachievements(&rom);
+    }
+    if tem(&args, "--ra-sair") {
+        ra::esquecer_credenciais()?;
+        println!("Credenciais do RetroAchievements apagadas.");
         return Ok(());
     }
 
-    let mut nes = Nes::novo(cart)?;
-    nes.rastrear = tem("--rastrear");
-    println!("RESET → ${:04X}", nes.cpu.pc);
-
-    let mut visao = if tem("--tiles") { Visao::Tiles } else { Visao::Jogo };
-    let corte = if tem("--sem-corte") { 0 } else { CORTE };
-    // As telas de depuração desenham aqui; a do jogo vem pronta da PPU.
-    let mut depuracao = vec![0u32; LARGURA * ALTURA];
-
-    if tem("--capturar") {
-        let arquivo = valor("--capturar").ok_or("--capturar precisa do nome do arquivo")?;
-        let passos = valor("--roteiro").map(|r| roteiro(r)).transpose()?.unwrap_or_default();
-        let padrao = if passos.is_empty() { 60 } else { 0 };
-        let quadros: u32 = valor("--quadros").map(|n| n.parse()).transpose()?.unwrap_or(padrao);
-        // --filme grava todos os quadros em RGB cru, 256×240×3 bytes cada:
-        // ffmpeg -f rawvideo -pix_fmt rgb24 -s 256x240 -r 60 -i filme.raw filme.mp4
-        let mut filme = valor("--filme").map(std::fs::File::create).transpose()?;
-        let wav = valor("--gravar-som");
-        const TAXA_WAV: u32 = 44_100;
-        if wav.is_some() {
-            nes.bus.apu.taxa = TAXA_WAV as f64;
-        }
-        let mut rodar_quadro = |nes: &mut Nes| -> std::io::Result<()> {
-            nes.quadro();
-            if let Some(f) = filme.as_mut() {
-                let rgb: Vec<u8> =
-                    nes.tela().iter().flat_map(|&p| [(p >> 16) as u8, (p >> 8) as u8, p as u8]).collect();
-                std::io::Write::write_all(f, &rgb)?;
-            }
-            Ok(())
-        };
-        for (botoes, n) in passos {
-            nes.bus.controle1.botoes = botoes;
-            for _ in 0..n {
-                rodar_quadro(&mut nes)?;
-            }
-        }
-        nes.bus.controle1.botoes = 0;
-        for _ in 0..quadros {
-            rodar_quadro(&mut nes)?;
-        }
-        if let Some(wav) = wav {
-            depurador::salvar_wav(Path::new(wav), &nes.bus.apu.amostras, TAXA_WAV)?;
-            println!("Gravei {wav}");
-        }
-        let tela = visivel(imagem(visao, &nes, &mut depuracao), corte);
-        depurador::salvar_bmp(Path::new(arquivo), tela, LARGURA, ALTURA - 2 * corte)?;
+    if let Some(arquivo) = valor(&args, "--capturar-hub") {
+        let cursor = valor(&args, "--cursor").map(str::parse).transpose()?.unwrap_or(0);
+        app::capturar_hub(Path::new(arquivo), cursor)?;
         println!("Gravei {arquivo}");
         return Ok(());
     }
 
-    // O save só existe em cartuchos com bateria (Zelda, Final Fantasy, Dragon Warrior...).
-    let save = arquivo_de_save(Path::new(&caminho))
-        .filter(|_| nes.bus.cartucho.ram_salva().is_some());
-    if let Some(s) = &save {
-        match std::fs::read(s) {
-            Ok(dados) => {
-                nes.bus.cartucho.carregar_ram(&dados);
-                println!("save carregado: {}", s.display());
-            }
-            Err(_) => println!("save novo: {}", s.display()),
-        }
-    }
-
-    let mut janela = Window::new(
-        visao.titulo(),
-        LARGURA * ESCALA,
-        (ALTURA - 2 * corte) * ESCALA,
-        WindowOptions::default(),
-    )?;
-    janela.set_target_fps(60);
-
-    // Sem placa de som (ou com --sem-som), o jogo roda calado.
-    let som = if tem("--sem-som") {
-        None
-    } else {
-        match audio::Som::abrir() {
-            Ok(som) => {
-                nes.bus.apu.taxa = som.taxa as f64;
-                Some(som)
-            }
-            Err(erro) => {
-                eprintln!("sem som: {erro}");
-                None
-            }
-        }
-    };
-
-    while janela.is_open() && !janela.is_key_down(Key::Escape) {
-        if janela.is_key_pressed(Key::Tab, KeyRepeat::No) {
-            visao = visao.proxima();
-            janela.set_title(visao.titulo());
-        }
-
-        nes.bus.controle1.botoes = TECLAS
-            .iter()
-            .filter(|(tecla, _)| janela.is_key_down(*tecla))
-            .fold(0, |botoes, (_, bit)| botoes | bit);
-
-        nes.quadro();
-
-        if let Some(som) = &som {
-            som.enviar(&nes.bus.apu.amostras);
-            nes.bus.apu.amostras.clear();
-            // A janela anda a 60 quadros por segundo e o NES a 60,1: sem ajuste,
-            // a fila de som secaria aos poucos (ou encheria, em outra máquina).
-            // Mantemos uns 50 ms na fila mexendo na taxa em até 0,5%, uma
-            // diferença de afinação que o ouvido não percebe.
-            let alvo = som.taxa as f64 / 20.0;
-            let ajuste = ((alvo - som.na_fila() as f64) / alvo * 0.005).clamp(-0.005, 0.005);
-            nes.bus.apu.taxa = som.taxa as f64 * (1.0 + ajuste);
-        }
-
-        let tela = visivel(imagem(visao, &nes, &mut depuracao), corte);
-        janela.update_with_buffer(tela, LARGURA, ALTURA - 2 * corte)?;
-    }
-
-    if let Some(s) = &save
-        && let Some(ram) = nes.bus.cartucho.ram_salva()
+    if let Some(rom) = &rom
+        && (tem(&args, "--info") || tem(&args, "--capturar"))
     {
-        if let Some(pasta) = s.parent() {
-            std::fs::create_dir_all(pasta)?;
+        let cart = Cartucho::abrir(rom)?;
+        println!("{cart}");
+        if tem(&args, "--capturar") {
+            capturar(rom, cart, &args, corte)?;
         }
-        std::fs::write(s, ram)?;
-        println!("save gravado: {}", s.display());
+        return Ok(());
     }
 
+    app::rodar(app::Opcoes {
+        rom,
+        corte,
+        som: !tem(&args, "--sem-som"),
+        rastrear: tem(&args, "--rastrear"),
+    })
+}
+
+fn tem(args: &[String], opcao: &str) -> bool {
+    args.iter().any(|a| a == opcao)
+}
+
+/// O argumento logo depois de `opcao` ("--quadros 600" → "600").
+fn valor<'a>(args: &'a [String], opcao: &str) -> Option<&'a str> {
+    let i = args.iter().position(|a| a == opcao)?;
+    args.get(i + 1).map(String::as_str)
+}
+
+/// Pergunta o usuário e a senha do RetroAchievements no terminal (a senha sem
+/// aparecer), entra e guarda só o token em ~/.rustnes/retroachievements.txt.
+fn entrar_no_retroachievements() -> Result<(), Box<dyn std::error::Error>> {
+    use std::io::Write;
+    print!("Usuário do RetroAchievements: ");
+    std::io::stdout().flush()?;
+    let mut usuario = String::new();
+    std::io::stdin().read_line(&mut usuario)?;
+    let usuario = usuario.trim().to_string();
+
+    print!("Senha (não aparece enquanto você digita): ");
+    std::io::stdout().flush()?;
+    let tty = || std::fs::File::open("/dev/tty").map(std::process::Stdio::from);
+    let _ = std::process::Command::new("stty").arg("-echo").stdin(tty()?).status();
+    let mut senha = String::new();
+    let lido = std::io::stdin().read_line(&mut senha);
+    let _ = std::process::Command::new("stty").arg("echo").stdin(tty()?).status();
+    println!();
+    lido?;
+    let senha = senha.trim_end_matches(['\n', '\r']).to_string();
+
+    let mut ra = ra::RetroConquistas::novo();
+    ra.entrar_com_senha(&usuario, &senha);
+    drop(senha);
+    let inicio = std::time::Instant::now();
+    while inicio.elapsed() < std::time::Duration::from_secs(30) {
+        ra.ocioso();
+        for e in ra.eventos() {
+            match e {
+                ra::Evento::Entrou(Ok(nome)) => {
+                    let (u, token) = ra.credenciais().ok_or("login sem token")?;
+                    ra::salvar_credenciais(&u, &token)?;
+                    println!("Entrou como {nome}. O token ficou guardado; a senha, não.");
+                    return Ok(());
+                }
+                ra::Evento::Entrou(Err(erro)) => return Err(format!("não entrou: {erro}").into()),
+                _ => {}
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    Err("o RetroAchievements não respondeu em 30 segundos".into())
+}
+
+/// Entra com o token guardado, carrega a ROM e mostra no terminal tudo o que
+/// o RetroAchievements respondeu: serve para entender por que um jogo não
+/// mostrou o aviso das conquistas.
+fn testar_retroachievements(rom: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let (usuario, token) = ra::credenciais_salvas().ok_or("sem token guardado: entre pelas Configurações")?;
+    let mut ra = ra::RetroConquistas::novo();
+    ra.entrar_com_token(&usuario, &token);
+    ra.carregar_jogo(rom);
+    let inicio = std::time::Instant::now();
+    while inicio.elapsed() < std::time::Duration::from_secs(30) {
+        ra.ocioso();
+        for e in ra.eventos() {
+            match e {
+                ra::Evento::Entrou(r) => println!("login: {r:?}"),
+                ra::Evento::JogoCarregado(r) => {
+                    println!("jogo: {r:?}");
+                    println!("progresso: {:?}", ra.progresso());
+                    return Ok(());
+                }
+                outro => println!("evento: {outro:?}"),
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    Err("o RetroAchievements não respondeu em 30 segundos".into())
+}
+
+/// Mostra no terminal, por 20 segundos, cada mudança nos botões dos controles
+/// USB, com o tempo em milissegundos e os bytes crus do relatório. No fim, um
+/// resumo por botão: toques curtos demais ou buracos no meio de um botão
+/// segurado denunciam mau contato. Serve para conferir a calibração do
+/// universalgamepad.
+fn testar_controle() -> Result<(), Box<dyn std::error::Error>> {
+    use gamepad::{Botao, Estado, TODOS};
+    use std::time::{Duration, Instant};
+
+    /// Abaixo disso, um toque ou uma soltura não foi feito por um dedo.
+    const SUSPEITO: Duration = Duration::from_millis(30);
+
+    #[derive(Default)]
+    struct Resumo {
+        toques: u32,
+        menor_toque: Option<Duration>,
+        menor_soltura: Option<Duration>,
+        desceu: Option<Instant>,
+        subiu: Option<Instant>,
+    }
+    let menor = |atual: Option<Duration>, d: Duration| Some(atual.map_or(d, |a| a.min(d)));
+
+    let config = config::Config::carregar();
+    println!("perfis: {}", config.perfis_controle.display());
+    println!("Nos próximos 20 segundos: aperte ← 5 vezes, → 5 vezes, depois segure ← e → por 2 segundos cada.\n");
+    let mut g = gamepad::Gamepads::abrir(&config.perfis_controle)?;
+    g.registro = Some(Vec::new());
+    let mut anterior = [Estado::default(); 2];
+    let mut resumo: Vec<(Botao, Resumo)> = TODOS.iter().map(|b| (*b, Resumo::default())).collect();
+    let inicio = Instant::now();
+    while inicio.elapsed() < Duration::from_secs(20) {
+        g.ler();
+        for lido in g.registro.as_mut().map(std::mem::take).unwrap_or_default() {
+            let (j, e) = (lido.jogador, lido.estado);
+            if e == anterior[j] {
+                continue;
+            }
+            let nomes: Vec<String> = TODOS.iter().filter(|b| e.tem(**b)).map(|b| format!("{b:?}")).collect();
+            println!(
+                "{:>6} ms  P{}  {:?}  {}",
+                (lido.quando - inicio).as_millis(),
+                j + 1,
+                lido.bytes,
+                if nomes.is_empty() { "-".into() } else { nomes.join(" ") }
+            );
+            if j == 0 {
+                for (b, r) in &mut resumo {
+                    match (anterior[0].tem(*b), e.tem(*b)) {
+                        (false, true) => {
+                            r.toques += 1;
+                            if let Some(s) = r.subiu {
+                                r.menor_soltura = menor(r.menor_soltura, lido.quando - s);
+                            }
+                            r.desceu = Some(lido.quando);
+                        }
+                        (true, false) => {
+                            if let Some(d) = r.desceu {
+                                r.menor_toque = menor(r.menor_toque, lido.quando - d);
+                            }
+                            r.subiu = Some(lido.quando);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            anterior[j] = e;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+
+    println!("\nResumo do controle 1 (menor toque = botão apertado; menor soltura = entre dois toques):");
+    let ms = |d: Option<Duration>| d.map_or("-".to_string(), |d| format!("{} ms", d.as_millis()));
+    for (b, r) in resumo.iter().filter(|(_, r)| r.toques > 0) {
+        let suspeito = r.menor_toque.is_some_and(|d| d < SUSPEITO) || r.menor_soltura.is_some_and(|d| d < SUSPEITO);
+        println!(
+            "  {:<9} {:>3} toques   menor toque {:>7}   menor soltura {:>7}{}",
+            format!("{b:?}"),
+            r.toques,
+            ms(r.menor_toque),
+            ms(r.menor_soltura),
+            if suspeito { "   <- rápido demais para um dedo: mau contato?" } else { "" }
+        );
+    }
+    println!("conectados: {:?}", g.conectados());
+    Ok(())
+}
+
+/// O modo sem janela: roda o jogo (apertando os botões do roteiro, se houver)
+/// e grava a tela num BMP, e opcionalmente todos os quadros e o som.
+fn capturar(
+    rom: &Path,
+    cart: Cartucho,
+    args: &[String],
+    corte: usize,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let arquivo = Path::new(valor(args, "--capturar").ok_or("--capturar precisa do nome do arquivo")?);
+    let mut nes = Nes::novo(cart)?;
+    nes.rastrear = tem(args, "--rastrear");
+
+    let passos = valor(args, "--roteiro").map(roteiro).transpose()?.unwrap_or_default();
+    let padrao = if passos.is_empty() { 60 } else { 0 };
+    let quadros: u32 = valor(args, "--quadros").map(str::parse).transpose()?.unwrap_or(padrao);
+
+    // --filme grava todos os quadros em RGB cru, 256×240×3 bytes cada:
+    // ffmpeg -f rawvideo -pix_fmt rgb24 -s 256x240 -r 60 -i filme.raw filme.mp4
+    let mut filme = valor(args, "--filme").map(std::fs::File::create).transpose()?;
+    let wav = valor(args, "--gravar-som");
+    const TAXA_WAV: u32 = 44_100;
+    if wav.is_some() {
+        nes.bus.apu.taxa = TAXA_WAV as f64;
+    }
+    let mut rodar_quadro = |nes: &mut Nes| -> std::io::Result<()> {
+        nes.quadro();
+        if let Some(f) = filme.as_mut() {
+            let rgb: Vec<u8> =
+                nes.tela().iter().flat_map(|&p| [(p >> 16) as u8, (p >> 8) as u8, p as u8]).collect();
+            std::io::Write::write_all(f, &rgb)?;
+        }
+        Ok(())
+    };
+    for (botoes, n) in passos {
+        nes.bus.controle1.botoes = botoes;
+        for _ in 0..n {
+            rodar_quadro(&mut nes)?;
+        }
+    }
+    nes.bus.controle1.botoes = 0;
+    for _ in 0..quadros {
+        rodar_quadro(&mut nes)?;
+    }
+
+    if let Some(wav) = wav {
+        depurador::salvar_wav(Path::new(wav), &nes.bus.apu.amostras, TAXA_WAV)?;
+        println!("Gravei {wav}");
+    }
+    let mut tiles_px = vec![0u32; LARGURA * ALTURA];
+    let tela: &[u32] = if tem(args, "--tiles") {
+        depurador::pattern_tables(nes.bus.cartucho.as_ref(), &mut tiles_px);
+        &tiles_px
+    } else {
+        nes.tela()
+    };
+    if tem(args, "--com-barra") || tem(args, "--com-menu") || tem(args, "--com-configuracoes") {
+        // Como aparece na janela: a barra do tempo em cima e, se pedido, o menu.
+        let menu = tem(args, "--com-menu").then(menu::Menu::do_jogo);
+        let tempo = tempo::TempoDeJogo::carregar(&pastas::tempo(rom));
+        let mut avisos = avisos::Avisos::default();
+        if let Some(t) = valor(args, "--aviso") {
+            avisos.enfileirar(t, 3.0, avisos::OURO);
+        }
+        // --conquistas 3/25 simula o progresso do RetroAchievements na barra.
+        let conquistas = valor(args, "--conquistas").and_then(|t| {
+            let (a, b) = t.split_once('/')?;
+            Some((a.parse().ok()?, b.parse().ok()?))
+        });
+        let mut buffer = Vec::new();
+        let config = config::Config::carregar();
+        let (l, a) = app::compor_jogo(
+            &mut buffer,
+            tela,
+            corte,
+            &sessao::nome_do_jogo(rom),
+            &tempo,
+            conquistas,
+            menu.as_ref(),
+            config.volume,
+            &mut avisos,
+        );
+        if tem(args, "--com-configuracoes") {
+            let c = configuracoes::Configuracoes::nova(&config.ra_usuario);
+            let mut q = desenho::Quadro::novo(&mut buffer, l, a);
+            let ra = configuracoes::EstadoRa::default();
+            c.desenhar(&mut q, 1, config.volume, false, config.ra_ligado, &ra);
+        }
+        depurador::salvar_bmp(arquivo, &buffer, l, a)?;
+    } else {
+        let visivel = &tela[corte * LARGURA..(ALTURA - corte) * LARGURA];
+        depurador::salvar_bmp(arquivo, visivel, LARGURA, ALTURA - 2 * corte)?;
+    }
+    println!("Gravei {}", arquivo.display());
     Ok(())
 }
 
@@ -262,34 +431,4 @@ fn roteiro(texto: &str) -> Result<Vec<(u8, u32)>, String> {
             Ok((bits, quadros))
         })
         .collect()
-}
-
-/// `~/.rustnes/saves/<nome da ROM>.sav`: longe da pasta das ROMs, para não
-/// misturar com os arquivos do RetroArch.
-fn arquivo_de_save(rom: &Path) -> Option<PathBuf> {
-    let casa = std::env::var_os("HOME")?;
-    // Não dá para usar with_extension: em "Dr. Mario", o Rust acharia que a
-    // extensão é " Mario" e trocaria o nome para "Dr.sav".
-    let mut nome = rom.file_stem()?.to_os_string();
-    nome.push(".sav");
-    Some(PathBuf::from(casa).join(".rustnes").join("saves").join(nome))
-}
-
-/// O pedaço da imagem que aparece: sem as `corte` linhas de cima e de baixo.
-/// As linhas de um buffer 256 de largura ficam seguidas na memória, então o
-/// corte é só uma fatia, sem copiar nada.
-fn visivel(tela: &[u32], corte: usize) -> &[u32] {
-    &tela[corte * LARGURA..(ALTURA - corte) * LARGURA]
-}
-
-/// A imagem da visão escolhida. O `'a` diz ao compilador que a fatia devolvida
-/// vem de um dos dois empréstimos (o NES ou o buffer) e vive enquanto eles viverem.
-fn imagem<'a>(visao: Visao, nes: &'a Nes, depuracao: &'a mut [u32]) -> &'a [u32] {
-    match visao {
-        Visao::Jogo => nes.tela(),
-        Visao::Tiles => {
-            depurador::pattern_tables(nes.bus.cartucho.as_ref(), depuracao);
-            depuracao
-        }
-    }
 }

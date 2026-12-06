@@ -70,6 +70,33 @@ pub fn salvar_bmp(caminho: &Path, pixels: &[u32], largura: usize, altura: usize)
     std::fs::write(caminho, b)
 }
 
+/// Lê de volta um BMP de 24 bits como os que `salvar_bmp` grava.
+/// Devolve (pixels, largura, altura).
+pub fn ler_bmp(caminho: &Path) -> io::Result<(Vec<u32>, usize, usize)> {
+    let b = std::fs::read(caminho)?;
+    let invalido = || io::Error::new(io::ErrorKind::InvalidData, "BMP que não é dos nossos");
+    if b.len() < 54 || &b[0..2] != b"BM" {
+        return Err(invalido());
+    }
+    let u32_em = |i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
+    let inicio = u32_em(10) as usize;
+    let largura = u32_em(18) as usize;
+    let altura = u32_em(22) as usize;
+    let bytes_por_linha = (largura * 3 + 3) & !3;
+    if b.len() < inicio + bytes_por_linha * altura || u16::from_le_bytes([b[28], b[29]]) != 24 {
+        return Err(invalido());
+    }
+    let mut px = vec![0u32; largura * altura];
+    for y in 0..altura {
+        let linha = inicio + (altura - 1 - y) * bytes_por_linha;
+        for x in 0..largura {
+            let i = linha + x * 3;
+            px[y * largura + x] = (b[i + 2] as u32) << 16 | (b[i + 1] as u32) << 8 | b[i] as u32;
+        }
+    }
+    Ok((px, largura, altura))
+}
+
 /// Grava amostras (-1 a 1) como WAV de 16 bits, mono: um cabeçalho de 44
 /// bytes e os números crus. Qualquer tocador abre.
 pub fn salvar_wav(caminho: &Path, amostras: &[f32], taxa: u32) -> io::Result<()> {
@@ -113,6 +140,17 @@ mod testes {
         assert_eq!(&b[0..2], b"BM");
         assert_eq!(&b[54..60], &[0xFF, 0, 0, 0xFF, 0xFF, 0xFF], "linha de baixo: azul, branco");
         assert_eq!(&b[62..68], &[0, 0, 0xFF, 0, 0xFF, 0], "linha de cima: vermelho, verde");
+    }
+
+    #[test]
+    fn bmp_gravado_e_lido_de_volta_e_igual() {
+        let caminho = std::env::temp_dir().join("rustnes-teste-ida-e-volta.bmp");
+        let img = [0xFF0000, 0x00FF00, 0x0000FF, 0xFFFFFF, 0x123456, 0x654321];
+        salvar_bmp(&caminho, &img, 3, 2).unwrap();
+        let (lido, l, a) = ler_bmp(&caminho).unwrap();
+        std::fs::remove_file(&caminho).unwrap();
+        assert_eq!((l, a), (3, 2));
+        assert_eq!(lido, img);
     }
 
     #[test]

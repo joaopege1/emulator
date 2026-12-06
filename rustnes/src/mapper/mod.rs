@@ -45,6 +45,9 @@ pub trait Mapper {
     fn carregar_ram(&mut self, _dados: &[u8]) {}
 }
 
+/// Os mappers que `criar` conhece.
+pub const SUPORTADOS: [u8; 10] = [0, 1, 2, 3, 4, 7, 11, 66, 71, 79];
+
 /// Escolhe o mapper pelo número do cabeçalho. `Box<dyn Mapper>`: o tipo
 /// exato só é conhecido quando o arquivo é aberto.
 pub fn criar(cart: Cartucho) -> Result<Box<dyn Mapper>, String> {

@@ -6,6 +6,9 @@ edition = "2024"
 [dependencies]
 minifb = "0.27"   # janela + framebuffer + teclado
 cpal = "0.18"     # som: o minifb não toca áudio
+font8x8 = "0.3"   # letras 8×8 (domínio público) para o hub e os avisos na tela
+hidapi = "2.6.7"  # USB cru dos controles genéricos, como no universalgamepad
+serde_json = "1.0.154"  # lê o profiles.json do universalgamepad
 
 # Sem isto, o emulador roda lento demais em modo debug.
 [profile.dev]
@@ -13,3 +16,6 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 3
+
+[build-dependencies]
+cc = "1.13.0"  # compila o rcheevos (vendor/rcheevos)

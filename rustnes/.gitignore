@@ -4,3 +4,4 @@
 *.sav
 # Baixado por testes/baixar-nestest.sh
 /testes/nestest/
+/dist
