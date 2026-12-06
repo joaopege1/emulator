@@ -1,0 +1,4 @@
+# Criado pelo Finder do macOS em toda pasta aberta.
+.DS_Store
+# Saída do cargo build, em qualquer projeto (rustboy, rustnes, expl/...).
+target/
